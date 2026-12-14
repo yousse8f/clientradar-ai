@@ -78,10 +78,16 @@ def state():
             settings=config(c),
             today=summary(c, "daily"),
             backend=engine.dialect.name,
+            external=external,
             queue=bool(env("REDIS_URL")),
             providers=available(),
             verifier=bool(env("VERIFIER_URL") and env("VERIFIER_KEY")),
-            audit=rows(c, audit)[:30],
+            audit=[
+                dict(r)
+                for r in c.execute(
+                    sa.select(audit).order_by(audit.c.id.desc()).limit(30)
+                ).mappings()
+            ],
         )
         return data
 
@@ -237,6 +243,7 @@ from fastapi import BackgroundTasks
 def launch(tasks: BackgroundTasks, resume: int = 0):
     throttle("runs", 5)
     with engine.begin() as c:
+        c.execute(sa.select(settings.c.id).where(settings.c.id == 1).with_for_update())
         if not one(c, sources, enabled=1):
             raise HTTPException(409, "Enable a source first")
         if one(c, jobs, status="Running") or one(c, jobs, status="Queued"):
@@ -249,7 +256,8 @@ def launch(tasks: BackgroundTasks, resume: int = 0):
             id = resume
         else:
             id = start(c)
-    tasks.add_task(run.delay if env("REDIS_URL") else run, id)
+    if not external:
+        tasks.add_task(run.delay if env("REDIS_URL") else run, id)
     return id
 
 

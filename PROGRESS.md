@@ -38,3 +38,7 @@
 19. Native smoke passed. Release blocked on Docker build, Redis transport, provider and source acceptance, end-to-end retention and backup recovery checks. See TESTING.md.
 
 20. OK GitHub main verified at c464c148c04ca9858604e06142cbc10b7ac45bab for all implementation and deployment milestones. Remaining validation tracked above.
+
+## Cloud preparation · 2026-12-14
+
+Root image defaults to a single production web process with locked migrations and secure cookies. GitHub Actions runs bounded PostgreSQL-backed discovery independently. Migration 002 adds batch recovery. See DEPLOYMENT.md for credentials and opt-in configuration and TESTING.md for verified local results. Live service acceptance remains open.

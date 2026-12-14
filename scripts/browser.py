@@ -5,6 +5,7 @@ import uvicorn
 sys.path.insert(0, str(Path.cwd()))
 with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(
+        APP_ENV="test",
         DATABASE_URL="sqlite:///" + Path(tmp, "browser.db").as_posix(),
         INITIAL_PASSWORD=secrets.token_urlsafe(),
         SECURE_COOKIE="0",

@@ -4,6 +4,7 @@ import pytest
 
 tmp = tempfile.TemporaryDirectory()
 os.environ.update(
+    APP_ENV="test",
     DATABASE_URL=os.getenv("TEST_DATABASE_URL")
     or "sqlite:///" + Path(tmp.name, "test.db").as_posix(),
     INITIAL_PASSWORD=secrets.token_urlsafe(),
@@ -273,3 +274,117 @@ def test_celery_worker(monkeypatch):
                     return
             time.sleep(0.1)
         pytest.fail("Celery task failed to complete")
+
+
+def test_tls(monkeypatch):
+    import ssl
+    from backend import db
+    from celery import Celery
+
+    monkeypatch.setattr(db, "production", True)
+    monkeypatch.setattr(worker, "production", True)
+    url = db.database_url(
+        "postgresql://ep-test-pooler.example.neon.tech/neondb?sslmode=require", True
+    )
+    assert url.host == "ep-test.example.neon.tech"
+    assert url.drivername == "postgresql+psycopg"
+    assert url.query["sslmode"] == "verify-full"
+    with pytest.raises(ValueError):
+        db.database_url("sqlite:///unused")
+    with pytest.raises(ValueError):
+        worker.broker_options("redis://localhost")
+    broker = "rediss://default:" + secrets.token_hex() + "@example.invalid:6379/0"
+    with pytest.raises(ValueError):
+        worker.broker_options(broker + "?ssl_cert_reqs=none")
+    probe = Celery("probe", broker=broker, set_as_current=False)
+    probe.conf.broker_use_ssl = worker.broker_options(broker)
+    with probe.connection_for_write() as connection:
+        assert connection.ssl["ssl_cert_reqs"] == ssl.CERT_REQUIRED
+        assert connection.ssl["ssl_check_hostname"] is True
+        assert Path(connection.ssl["ssl_ca_certs"]).is_file()
+
+
+def test_actions(monkeypatch):
+    from backend.scheduled import once
+    from backend import main
+    from datetime import timedelta
+
+    local = datetime.now(cairo).replace(hour=12, minute=17)
+    monkeypatch.setattr(main, "external", True)
+    monkeypatch.setattr(worker, "collect", lambda src: [])
+    with engine.begin() as c:
+        edit(c, settings, 1, value={**config(c), "hour": 8})
+        add(c, sources, kind="lever", board="actions", enabled=1)
+        before = len(rows(c, jobs))
+    from fastapi import BackgroundTasks
+
+    tasks = BackgroundTasks()
+    jid = main.launch(tasks)
+    assert not tasks.tasks
+    once(local)
+    once(local)
+    with engine.begin() as c:
+        assert len(rows(c, jobs)) == before + 1
+        assert one(c, jobs, id=jid).status == "Complete"
+        edit(
+            c,
+            jobs,
+            jid,
+            status="Running",
+            updated=(local - timedelta(hours=1)).isoformat(),
+        )
+    once(local)
+    once(local + timedelta(days=1))
+    once(local + timedelta(days=1))
+    with engine.connect() as c:
+        assert one(c, jobs, id=jid).status == "Complete"
+        assert len(rows(c, jobs)) == before + 2
+
+
+def test_batch_recovery(monkeypatch):
+    with engine.begin() as c:
+        sid = add(c, sources, kind="lever", board="restart", enabled=1)
+        jid = worker.start(c)
+    monkeypatch.setattr(
+        worker, "collect", lambda s: list(range(25)) if s.id == sid else []
+    )
+    seen = []
+
+    def interrupted(c, s, x):
+        if x == 20:
+            raise SystemExit()
+        seen.append(x)
+        return "new"
+
+    monkeypatch.setattr(worker, "ingest", interrupted)
+    with pytest.raises(SystemExit):
+        worker.run(jid)
+    with engine.begin() as c:
+        assert one(c, jobs, id=jid).cursor["offset"] == 20
+        edit(c, jobs, jid, status="Queued")
+    monkeypatch.setattr(worker, "ingest", lambda c, s, x: seen.append(x) or "new")
+    worker.run(jid)
+    assert seen == list(range(25))
+
+
+def test_startup(monkeypatch):
+    from backend.serve import prepare
+
+    monkeypatch.setenv("INITIAL_PASSWORD", secrets.token_urlsafe())
+    with engine.connect() as c:
+        original = one(c, users, id=1).password
+    prepare()
+    prepare()
+    with engine.connect() as c:
+        assert one(c, users, id=1).password == original
+    guest = TestClient(app)
+    for route in ("state", "evidence/1", "export/contacts/json", "providers", "kinds"):
+        assert guest.get("/api/" + route).status_code == 401
+    assert guest.get("/ready").status_code == 200
+
+
+def test_broker_probe():
+    from scripts.cloud_check import probe
+    from celery import Celery
+
+    probe(Celery("test", broker="memory://", set_as_current=False))

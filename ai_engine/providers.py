@@ -12,6 +12,8 @@ hosts = {
 
 
 def params(p):
+    if env("APP_ENV") == "production" and p in ("ollama", "llama"):
+        raise ValueError("Use a hosted provider")
     prefix = p.upper()
     url = env(prefix + "_URL") or hosts[p]
     key = env(prefix + "_KEY")
@@ -21,7 +23,15 @@ def params(p):
 
 
 def available():
-    return [p for p in hosts if p in ("ollama", "llama") or env(p.upper() + "_KEY")]
+    return [
+        p
+        for p in hosts
+        if (
+            env("APP_ENV") != "production"
+            if p in ("ollama", "llama")
+            else env(p.upper() + "_KEY")
+        )
+    ]
 
 
 class Selection(BaseModel):

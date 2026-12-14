@@ -16,16 +16,18 @@ def summary(c, period):
         .isoformat()
     )
 
-    def recent(t):
+    def recent(t, *columns):
         return [
             dict(x)
-            for x in c.execute(sa.select(t).where(t.c.created >= cutoff)).mappings()
+            for x in c.execute(
+                sa.select(*(columns or (t,))).where(t.c.created >= cutoff)
+            ).mappings()
         ]
 
     listings = recent(opps)
     sc = {x["opportunity"]: x for x in rows(c, scores)}
     channels = recent(contacts)
-    ai = recent(requests)
+    ai = recent(requests, requests.c.error, requests.c.tokens)
     runs = recent(jobs)
     relevant = [
         o
@@ -66,7 +68,7 @@ def summary(c, period):
         )[:10],
         stages=Counter(o["status"] for o in listings),
         won=sum(o["status"] == "Won" for o in listings),
-        sources=Counter(x["source"] for x in recent(evidence)),
+        sources=Counter(x["source"] for x in recent(evidence, evidence.c.source)),
         conversion_percent=round(
             100 * sum(o["status"] == "Won" for o in listings) / len(listings), 2
         )

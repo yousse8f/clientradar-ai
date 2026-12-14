@@ -7,7 +7,15 @@ from pydantic import BaseModel, Field, ConfigDict
 from .db import *
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-secure = env("SECURE_COOKIE") == "1"
+secure = production or env("SECURE_COOKIE") == "1"
+
+if production:
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, exc):
+        return JSONResponse({"detail": "Invalid input"}, 422)
 
 
 def digest(s):
@@ -22,6 +30,7 @@ class Login(Input):
     password: str = Field(max_length=256)
 
 
+password_gate = threading.Lock()
 limits = defaultdict(deque)
 lock = threading.Lock()
 
@@ -38,6 +47,12 @@ def throttle(key, n):
 
 @app.middleware("http")
 async def guard(r: Request, call_next):
+    if production and r.url.path not in ("/health", "/ready"):
+        from fastapi.responses import Response
+
+        host = env("PUBLIC_HOST")
+        if host and r.headers.get("host", "").split(":")[0].lower() != host.lower():
+            return Response(status_code=400)
     if r.method != "GET" and (
         r.headers.get("x-radar") != "1"
         or not r.headers.get("content-length", "").isdigit()
@@ -46,7 +61,16 @@ async def guard(r: Request, call_next):
         from fastapi.responses import Response
 
         return Response(status_code=403)
-    resp = await call_next(r)
+    try:
+        resp = await call_next(r)
+    except Exception as exc:
+        import logging
+        from fastapi.responses import JSONResponse
+
+        logging.getLogger("uvicorn.error").error(
+            "Request failed (%s)", type(exc).__name__
+        )
+        resp = JSONResponse({"detail": "Service unavailable"}, 503)
     resp.headers.update(
         {
             "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'",
@@ -67,7 +91,9 @@ def health():
 @app.get("/ready")
 def ready():
     with engine.connect() as c:
-        return {"configured": bool(one(c, users, id=1))}
+        if not one(c, users, id=1):
+            raise HTTPException(503, "Not ready")
+        return {"configured": True}
 
 
 @app.post("/api/login")
@@ -78,7 +104,8 @@ def login(body: Login, r: Request):
     with engine.begin() as c:
         u = one(c, users, id=1)
         try:
-            valid = u and PasswordHasher().verify(u.password, body.password)
+            with password_gate:
+                valid = u and PasswordHasher().verify(u.password, body.password)
         except VerificationError:
             valid = False
         add(c, audit, action="login" if valid else "login denied")
@@ -102,6 +129,8 @@ def login(body: Login, r: Request):
 
 
 def owner(r: Request):
+    if not r.cookies.get("radar"):
+        raise HTTPException(401, "Sign in")
     throttle("api", 180)
     with engine.begin() as c:
         session = one(c, sessions, digest=digest(r.cookies.get("radar", "")))

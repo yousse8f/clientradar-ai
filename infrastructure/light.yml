@@ -1,6 +1,6 @@
 services:
   web:
-    build: ..
+    build: {context: .., target: api}
     env_file: ../.env
     environment:
       DATABASE_URL: ${DATABASE_URL:?external_postgres_required}

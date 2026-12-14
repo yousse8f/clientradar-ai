@@ -16,3 +16,13 @@
 !requirements.lock
 !alembic.ini
 **/__pycache__
+**/node_modules
+**/dist
+**/.env*
+**/*.dump
+**/*.key
+**/*.pem
+**/*.db
+**/*.csv
+**/*.gguf
+**/test-results

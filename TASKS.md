@@ -19,3 +19,7 @@
 - [ ] 18. Security and secrets review Local npm and pip audits reported no known vulnerabilities. Hardened collection, verifier opt-in, migration snapshot and secret exclusions. Egress policy needs deployment review.
 - [ ] 19. Readiness review Native smoke passed. Release blocked on Docker build, Redis transport, provider and source acceptance, end-to-end retention and backup recovery checks. See TESTING.md.
 - [x] 20. Documentation and GitHub delivery OK GitHub main verified at c464c148c04ca9858604e06142cbc10b7ac45bab for all implementation and deployment milestones. Remaining validation tracked above.
+
+## Cloud release follow-up
+- [x] Production entry point, TLS configuration, queue recovery, opt-in workflow and local tests recorded in TESTING.md.
+- [ ] Verify Docker build and memory, configure SnapDeploy and Neon, verify public authentication and enable authorized Actions discovery. Test Upstash credentials and Celery transport before optional broker adoption.

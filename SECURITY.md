@@ -1,6 +1,6 @@
 # Security model
 
-Single trusted owner. No sign-up. Choose a unique 14–256 character password at first boot. Passwords use Argon2. Server sessions store token digests, expire after eight hours and are invalidated by logout. Clear sessions in the database to revoke all devices. Replace credentials from a trusted terminal only. Disable public access during maintenance.
+Single trusted owner. No sign-up. Choose a unique 20–256 character production password (14 minimum locally) at first boot. Passwords use Argon2. Server sessions store token digests, expire after eight hours and are invalidated by logout. Clear sessions in the database to revoke all devices. Replace credentials from a trusted terminal only. Disable public access during maintenance.
 
 Keep the origin on loopback until HTTPS, SECURE_COOKIE=1, an explicit proxy host allowlist and perimeter rate and body-size limits are in place. Restrict the dashboard to a VPN where possible. CSRF controls rely on SameSite strict cookies, a required non-simple request header and no cross-origin permissions. Never add wildcard CORS. Process-local throttles reset on restart. Audit entries record attempted writes without payloads.
 

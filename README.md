@@ -1,10 +1,12 @@
 # ClientRadar AI
 
+For SnapDeploy, Neon and scheduled discovery see [the deployment guide](DEPLOYMENT.md).
+
 Private opportunity research, evidence review and follow-up tracking for one owner. Start with an empty database. No model, third-party account or cloud subscription required for manual discovery.
 
 ## Windows quick start
 
-From C:\Projects\ClientRadar-AI in PowerShell with Python 3.12 and Node 24 available, run
+From D:\Projects\ClientRadar-AI in PowerShell with Python 3.12 and Node 24 available, run
 
 ```powershell
 .\scripts\start.ps1

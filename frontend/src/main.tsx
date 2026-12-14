@@ -136,11 +136,11 @@ export function App() {
     ["Queued", "Running"].includes(x.status),
   );
   useEffect(() => {
-    if (running) {
+    if (running && !d?.external) {
       const timer = setInterval(load, 4000);
       return () => clearInterval(timer);
     }
-  }, [running]);
+  }, [running, d?.external]);
   useEffect(() => {
     document.documentElement.lang = localStorage.lang = ar ? "ar" : "en";
     localStorage.theme = dark ? "dark" : "light";
@@ -396,6 +396,17 @@ export function App() {
     if (i === 1)
       return (
         <section>
+          {d.external && (
+            <p>
+              {t(
+                "GitHub Actions processes queued jobs. Refresh for updates.",
+                "تتم معالجة المهام عبر GitHub Actions. حدّث الصفحة لعرض النتائج.",
+              )}{" "}
+              <button onClick={() => void load()}>
+                {t("Refresh", "تحديث")}
+              </button>
+            </p>
+          )}
           {d.jobs.length
             ? list(d.jobs, (j) => (
                 <>
@@ -814,8 +825,9 @@ export function App() {
                   <select name={k} defaultValue={s[k]}>
                     {opts([
                       "off",
-                      "ollama",
-                      "llama",
+                      ...(d.providers.includes("ollama")
+                        ? ["ollama", "llama"]
+                        : []),
                       "groq",
                       "openai",
                       "gemini",

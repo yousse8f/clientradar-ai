@@ -5,8 +5,41 @@ from celery import Celery
 from types import SimpleNamespace
 from datetime import timedelta
 
-celery = Celery("radar", broker=env("REDIS_URL", "redis://localhost:6379/0"))
+import ssl
+import certifi
+from urllib.parse import urlsplit
+from .discovery import hashtext
+
+
+def broker_options(url):
+    parsed = urlsplit(url)
+    if parsed.scheme == "rediss":
+        if (
+            parsed.query
+            or parsed.fragment
+            or not parsed.hostname
+            or not parsed.password
+        ):
+            raise ValueError("Use a TLS Redis URL with credentials and no options")
+        return dict(
+            ssl_cert_reqs=ssl.CERT_REQUIRED,
+            ssl_check_hostname=True,
+            ssl_ca_certs=certifi.where(),
+        )
+    if production and url:
+        raise ValueError("Production brokers require rediss")
+    return None
+
+
+broker = env("REDIS_URL", "")
+celery = Celery("radar", broker=broker or "memory://")
 celery.conf.update(
+    broker_use_ssl=broker_options(broker),
+    broker_transport_options={"polling_interval": 30, "socket_connect_timeout": 8},
+    broker_pool_limit=1,
+    worker_prefetch_multiplier=1,
+    worker_enable_remote_control=False,
+    task_ignore_result=True,
     beat_schedule={"clock": {"task": "backend.jobs.tick", "schedule": 60.0}},
     broker_connection_retry_on_startup=True,
 )
@@ -31,6 +64,7 @@ def run(id):
     stats = dict(job.stats)
     done = list(job.done)
     errors = {}
+    cursor = job.cursor or {}
     for record in batch:
         s = SimpleNamespace(**record)
         if s.id in done:
@@ -40,7 +74,11 @@ def run(id):
                 if one(c, jobs, id=id).status != "Running":
                     return
             items = collect(s)
-            for offset in range(0, len(items), 20):
+            signature = hashtext(str(s.id) + "".join(hashtext(repr(x)) for x in items))
+            first = (
+                cursor.get("offset", 0) if cursor.get("signature") == signature else 0
+            )
+            for offset in range(first, len(items), 20):
                 with engine.begin() as c:
                     if one(c, jobs, id=id).status != "Running":
                         return
@@ -48,16 +86,30 @@ def run(id):
                     for x in items[offset : offset + 20]:
                         name = ingest(c, s, x)
                         pending[name] = pending.get(name, 0) + 1
-                    edit(c, jobs, id, stats=pending, updated=now())
+                    next_cursor = {"offset": offset + 20, "signature": signature}
+                    edit(c, jobs, id, stats=pending, cursor=next_cursor, updated=now())
+                cursor = next_cursor
                 stats = pending
             done.append(s.id)
+            cursor = {}
         except Exception as exc:
             errors[str(s.id)] = type(exc).__name__
         with engine.begin() as c:
+            if one(c, jobs, id=id).status != "Running":
+                return
             edit(c, sources, s.id, error=errors.get(str(s.id)), checked=now())
             if s.company and s.id in done:
                 edit(c, companies, s.company, checked=now())
-            edit(c, jobs, id, errors=errors, done=done, stats=stats, updated=now())
+            edit(
+                c,
+                jobs,
+                id,
+                errors=errors,
+                cursor=cursor,
+                done=done,
+                stats=stats,
+                updated=now(),
+            )
     with engine.begin() as c:
         c.execute(
             jobs.update()
@@ -74,6 +126,7 @@ def tick():
     jid = None
     report = None
     with engine.begin() as c:
+        c.execute(sa.select(settings.c.id).where(settings.c.id == 1).with_for_update())
         cfg = config(c)
         if local.minute == 0:
             purge(c)
