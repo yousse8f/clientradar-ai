@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 
 
 def prepare():
@@ -28,6 +29,29 @@ def prepare():
     os.environ.pop("INITIAL_PASSWORD", None)
 
 
+def prepare_with_retry():
+    from sqlalchemy.exc import OperationalError
+
+    reasons = (
+        "password authentication failed", "channel binding", "certificate verify failed",
+        "root certificate", "permission denied", "connection refused", "timeout",
+        "timed out", "could not translate", "name resolution", "resolve host",
+        "network is unreachable", "connection is insecure", "endpoint is disabled",
+        "could not receive", "closed the connection", "ssl error", "ssl connection",
+        "no pg_hba.conf", "does not exist", "quota", "connection reset", "sni",
+    )
+    for attempt in range(3):
+        try:
+            return prepare()
+        except OperationalError as exc:
+            detail = str(exc.orig).lower()
+            reason = next((r for r in reasons if r in detail), "other")
+            print(f"PostgreSQL attempt {attempt + 1}: {reason}", file=sys.stderr)
+            if attempt == 2 or reason in reasons[:5]:
+                raise
+            time.sleep(2)
+
+
 if __name__ == "__main__":
     try:
         port = int(os.getenv("PORT", "8000"))
@@ -35,7 +59,7 @@ if __name__ == "__main__":
             raise ValueError()
         from .main import app
 
-        prepare()
+        prepare_with_retry()
         import uvicorn
     except Exception as exc:
         sys.exit(
