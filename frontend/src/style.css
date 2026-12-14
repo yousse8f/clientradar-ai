@@ -1,0 +1,264 @@
+@import "tailwindcss";
+:root {
+  font:
+    15px/1.5 "Segoe UI",
+    Tahoma,
+    sans-serif;
+  --bg: #f5f7fa;
+  --paper: white;
+  --ink: #14253c;
+  --muted: #586981;
+  --line: #dae1eb;
+  --accent: #006958;
+  --soft: #dcf5ec;
+}
+.dark {
+  --bg: #101826;
+  --paper: #182338;
+  --ink: #edf6ff;
+  --muted: #acbcd2;
+  --line: #364863;
+  --accent: #75e9c3;
+  --soft: #194138;
+}
+.shell {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+}
+aside {
+  background: #102239;
+  color: #e7eef8;
+  width: 246px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: auto;
+  padding: 20px 12px;
+  flex-shrink: 0;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 9px 24px;
+}
+.brand svg {
+  color: #64edc4;
+}
+button,
+a,
+input,
+textarea,
+select {
+  border-radius: 6px;
+}
+button,
+a {
+  cursor: pointer;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+button {
+  padding: 8px 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+button:hover,
+button:focus-visible {
+  box-shadow: 0 0 0 2px #30b89b;
+}
+aside button {
+  display: flex;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #cbd7e7;
+  gap: 11px;
+  font-weight: 500;
+  margin-block: 1px;
+}
+aside button.active,
+.primary {
+  background: #087561;
+  color: white;
+  border-color: transparent;
+}
+aside small {
+  display: block;
+  margin: 20px 13px 6px;
+  letter-spacing: 0.12em;
+  color: #97adca;
+}
+main {
+  flex: 1;
+  min-width: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 4%;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+article {
+  max-width: 1560px;
+  margin: auto;
+  padding: 32px 4%;
+}
+h1 {
+  font-size: 30px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+h2 {
+  font-size: 18px;
+  font-weight: 650;
+  margin-block: 8px 14px;
+}
+section,
+form {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px;
+  margin: 16px 0;
+  overflow: auto;
+}
+label {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+input,
+select,
+textarea {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 9px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 400;
+}
+option {
+  background: var(--paper);
+}
+textarea {
+  min-height: 105px;
+}
+p,
+small,
+th {
+  color: var(--muted);
+}
+a,
+.link {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.link {
+  padding: 2px;
+  background: none;
+  border: none;
+  text-align: start;
+}
+table {
+  width: 100%;
+  font-size: 14px;
+  text-align: start;
+}
+td,
+th {
+  border-bottom: 1px solid var(--line);
+  padding: 13px 10px;
+  text-align: start;
+  min-width: 95px;
+}
+td:first-child {
+  min-width: 195px;
+}
+strong {
+  font-size: 31px;
+  display: block;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+mark {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 700;
+  border-radius: 5px;
+  padding: 4px 9px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  padding: 10px 0;
+}
+progress {
+  accent-color: #14ae8e;
+  width: 100%;
+  height: 11px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+.empty {
+  padding: 44px 16px;
+  text-align: center;
+}
+.toast {
+  position: fixed;
+  bottom: 18px;
+  inset-inline-end: 20px;
+  background: #223b58;
+  color: white;
+  padding: 15px;
+  z-index: 4;
+  max-width: 85%;
+}
+@media (max-width: 850px) {
+  aside {
+    position: fixed;
+    z-index: 3;
+    box-shadow: 0 0 0 100vw #09172b70;
+  }
+  article {
+    padding: 20px 14px;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  section {
+    padding: 13px;
+  }
+  header {
+    gap: 4px;
+  }
+  header button {
+    padding: 7px;
+  }
+}
