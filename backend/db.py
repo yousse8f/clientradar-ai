@@ -22,7 +22,7 @@ def database_url(raw, direct=False):
             raise ValueError("Unexpected PostgreSQL URL options")
         if direct and url.host.endswith(".neon.tech"):
             url = url.set(host=url.host.replace("-pooler.", ".", 1))
-        url = url.update_query_dict({"sslmode": "verify-full", "sslrootcert": "system"})
+        url = url.update_query_dict({"sslmode": "verify-full", "sslrootcert": env("PGSSLROOTCERT", "system")})
     return url
 
 
