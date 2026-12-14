@@ -1,0 +1,21 @@
+# Acceptance checklist
+- [x] 1. Inspect hardware, Docker and Git OK Ryzen 7 PRO 5850U 16 threads, Radeon, 7.31 GiB RAM, C free 6.21 GB. Python 3.12.10 host, Node 24.22.1 npm 11.19.1 Git 2.56. Docker 29.10.1 Compose 5.8.1 missing desktop-linux pipe, WSL empty.
+- [x] 2. Design monorepo and native runtime OK Empty main, origin checked. Static Vite replaces Next for single-process hosting.
+- [x] 3. Schema, unique keys and migration roundtrip OK SQLite and temporary PostgreSQL 17 roundtrips passed. Frozen baseline.
+- [x] 4. Owner login, CSRF and throttling OK Argon2, hashed opaque sessions, same-origin custom header, rate caps and audit implemented.
+- [x] 5. Protected APIs and configuration OK Protected profile, settings, state, evidence and deletion routes.
+- [ ] 6. Authorized source adapters and live check Board APIs, hiring threads, approved RSS/Atom, JSON-LD and contact pages. Restricted platforms require authorized feeds. Live Greenhouse passed, others pending.
+- [x] 7. Evidence ingestion and deduplication OK Domain and listing keys, snapshots, typed signals and conservative eligibility heuristics implemented.
+- [ ] 8. Contact validation and retention Published role addresses and optional authorized verification adapter implemented. MX and service mocked.
+- [ ] 9. AI providers and extractive validation Five OpenAI-compatible transports. Output restricted to source sentence indices. Live inference pending.
+- [x] 10. Weighted scoring and eligibility OK Weighted evidence score with profile matches, company feedback and manual adjustments. Review remote restrictions manually.
+- [ ] 11. Worker, scheduler, checkpoints Native background tasks and minute scheduler, Celery/Redis option, cancellation and source checkpoints. Broker untested.
+- [ ] 12. Responsive bilingual dashboard 20 navigation views, RTL, theme and real APIs wired. Some labels and data values remain English.
+- [x] 13. CRM history and reminders OK Lifecycle changes, notes, tags, due dates, manual adjustment and feedback persisted.
+- [ ] 14. Reports, exports and delivery Cairo day/7/30-day snapshots, CSV/JSON and opt-in SMTP SSL. Delivery untested.
+- [x] 15. Integration and browser tests OK 11 pytest on each database including Celery memory transport, 2 Vitest, Edge, build. Live Greenhouse 730 new then 730 duplicates in isolation.
+- [ ] 16. Container builds and Compose Full and lightweight Compose models validate with --no-env-resolution. Docker image build blocked by absent daemon.
+- [ ] 17. CI gates Workflow on manual dispatch and pull requests includes PostgreSQL, audits, browser and Docker. Remote CI not executed.
+- [ ] 18. Security and secrets review Local npm and pip audits reported no known vulnerabilities. Hardened collection, verifier opt-in, migration snapshot and secret exclusions. Egress policy needs deployment review.
+- [ ] 19. Readiness review Native smoke passed. Release blocked on Docker build, Redis transport, provider and source acceptance, end-to-end retention and backup recovery checks. See TESTING.md.
+- [ ] 20. Documentation and GitHub delivery Docs and delivery prepared. Verify git rev-parse HEAD against git ls-remote origin refs/heads/main after push.

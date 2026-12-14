@@ -1,0 +1,35 @@
+name: Verify
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["127.0.0.1:5432:5432"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: pip install -r requirements.lock pytest ruff pip-audit
+      - run: ruff check --select E9,F63,F7,F82 backend research_engine ai_engine tests
+      - run: python -m pytest
+      - run: python -m pytest
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1/postgres
+      - run: npm ci && npm run lint && npm test && npm run build && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: python scripts/browser.py
+      - run: docker build -t radar .
+      - run: npm audit --audit-level=high
+        working-directory: frontend
+      - run: pip-audit -r requirements.lock

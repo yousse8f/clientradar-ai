@@ -1,0 +1,7 @@
+services:
+  web:
+    build: ..
+    env_file: ../.env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?external_postgres_required}
+    ports: ["127.0.0.1:8000:${PORT:-8000}"]

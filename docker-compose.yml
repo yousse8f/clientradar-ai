@@ -1,0 +1,52 @@
+x-runtime: &runtime
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://radar:${POSTGRES_PASSWORD:?set_alphanumeric_db_password}@db:5432/radar
+    REDIS_URL: redis://redis:6379/0
+    PORT: 8000
+    OLLAMA_URL: http://ollama:11434/v1
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: radar
+      POSTGRES_USER: radar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "radar"]
+      interval: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    volumes: [queue:/data]
+  api:
+    <<: *runtime
+    build: .
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+  worker:
+    <<: *runtime
+    build: {context: ., target: worker}
+    depends_on:
+      api: {condition: service_healthy}
+  scheduler:
+    <<: *runtime
+    build: {context: ., target: scheduler}
+    depends_on:
+      api: {condition: service_healthy}
+  frontend:
+    profiles: [split]
+    build: {context: ., target: frontend}
+    ports: ["127.0.0.1:8081:80"]
+    depends_on: [api]
+  ollama:
+    profiles: [ai]
+    image: ollama/ollama
+    volumes: [models:/root/.ollama]
+volumes:
+  pg:
+  queue:
+  models:

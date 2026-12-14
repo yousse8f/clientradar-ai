@@ -1,0 +1,9 @@
+React + TypeScript + Vite static SPA served same-origin by FastAPI for a single low-memory process. SQLAlchemy uses SQLite locally and PostgreSQL in production. Celery workers and beat are optional locally. Operator controls network destinations. Only extractive AI may annotate evidence.
+
+## Execution and trust boundaries
+
+FastAPI on a single origin serves the compiled React bundle, session-authenticated API and health probes. Tailwind utilities plus CSS variables implement layout and theme. SQLAlchemy Core tables use a frozen Alembic baseline. Each invocation takes a database transaction per 20 listings and checkpoints completed sources. Redis dispatches job IDs. The native path uses the same task body. Only the owner configures company mappings and exact approved URLs.
+
+Agent responsibilities are Python functions. Discovery uses research_engine.sources and backend.discovery. Company research uses official metadata and optional extractive inference. Technical signals use explicit keyword rules. Matching uses edited skill names and aliases. Contacts and verification use backend.verify and the optional owner-triggered adapter. Scoring combines configurable points with bounded owner feedback and a small company-level adjustment. Reporting uses Cairo calendar windows. Feedback uses the average of nonzero ratings from the same company. No model may write a contact, issue a network request or execute a tool.
+
+API state currently loads the whole personal dataset. Before sustained high-volume use, add server paging and load tests, regional sampling controls, automatic posting expiry, stronger multi-process job leases and distributed throttling. The English and Arabic shell still shows some English data labels, system errors and technical fields. Test mobile layouts and accessibility further. Normalize multi-company feeds only when trustworthy company identifiers are available.

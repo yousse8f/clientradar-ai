@@ -1,0 +1,1 @@
+Read TASKS.md, PROGRESS.md and TESTING.md on restart. Recheck the working tree and available services before resuming open tests. Preserve owner data and never stage .env, dumps, AI weights or collected datasets. Keep fixtures isolated. Sources require authorization. No automated outreach or paid activations. Review diffs, run tests and record concrete results before delivery.

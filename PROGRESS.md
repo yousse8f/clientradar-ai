@@ -1,0 +1,40 @@
+# Implementation log · 2026-12-14
+1. OK Ryzen 7 PRO 5850U 16 threads, Radeon, 7.31 GiB RAM, C free 6.21 GB. Python 3.12.10 host, Node 24.22.1 npm 11.19.1 Git 2.56. Docker 29.10.1 Compose 5.8.1 missing desktop-linux pipe, WSL empty.
+
+2. OK Empty main, origin checked. Static Vite replaces Next for single-process hosting.
+
+3. OK SQLite and temporary PostgreSQL 17 roundtrips passed. Frozen baseline.
+
+4. OK Argon2, hashed opaque sessions, same-origin custom header, rate caps and audit implemented.
+
+5. OK Protected profile, settings, state, evidence and deletion routes.
+
+6. Board APIs, hiring threads, approved RSS/Atom, JSON-LD and contact pages. Restricted platforms require authorized feeds. Live Greenhouse passed, others pending.
+
+7. OK Domain and listing keys, snapshots, typed signals and conservative eligibility heuristics implemented.
+
+8. Published role addresses and optional authorized verification adapter implemented. MX and service mocked.
+
+9. Five OpenAI-compatible transports. Output restricted to source sentence indices. Live inference pending.
+
+10. OK Weighted evidence score with profile matches, company feedback and manual adjustments. Review remote restrictions manually.
+
+11. Native background tasks and minute scheduler, Celery/Redis option, cancellation and source checkpoints. Broker untested.
+
+12. 20 navigation views, RTL, theme and real APIs wired. Some labels and data values remain English.
+
+13. OK Lifecycle changes, notes, tags, due dates, manual adjustment and feedback persisted.
+
+14. Cairo day/7/30-day snapshots, CSV/JSON and opt-in SMTP SSL. Delivery untested.
+
+15. OK 11 pytest on each database including Celery memory transport, 2 Vitest, Edge, build. Live Greenhouse 730 new then 730 duplicates in isolation.
+
+16. Full and lightweight Compose models validate with --no-env-resolution. Docker image build blocked by absent daemon.
+
+17. Workflow on manual dispatch and pull requests includes PostgreSQL, audits, browser and Docker. Remote CI not executed.
+
+18. Local npm and pip audits reported no known vulnerabilities. Hardened collection, verifier opt-in, migration snapshot and secret exclusions. Egress policy needs deployment review.
+
+19. Native smoke passed. Release blocked on Docker build, Redis transport, provider and source acceptance, end-to-end retention and backup recovery checks. See TESTING.md.
+
+20. Docs and delivery prepared. Verify git rev-parse HEAD against git ls-remote origin refs/heads/main after push.
