@@ -1,0 +1,92 @@
+from alembic import op
+import sqlalchemy as sa
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+meta = sa.MetaData()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+cairo = ZoneInfo("Africa/Cairo")
+
+
+def table(name, fields="", unique=""):
+    cols = [
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("created", sa.String, default=now, index=True),
+    ]
+    for f in fields.split():
+        key, _, kind = f.partition(":")
+        if kind.startswith("@"):
+            cols.append(
+                sa.Column(
+                    key,
+                    sa.Integer,
+                    sa.ForeignKey(kind[1:] + ".id", ondelete="CASCADE"),
+                    index=True,
+                )
+            )
+        else:
+            cols.append(
+                sa.Column(key, {"i": sa.Integer, "j": sa.JSON}.get(kind, sa.Text))
+            )
+    return sa.Table(
+        name, meta, *cols, *([sa.UniqueConstraint(*unique.split())] if unique else [])
+    )
+
+
+users = table("users", "name password", "name")
+sessions = table("sessions", "owner:@users digest csrf expires:i", "digest")
+profile = table(
+    "profiles",
+    "owner:@users experience portfolio projects availability markets:j",
+    "owner",
+)
+skills = table("skills", "owner:@users name", "owner name")
+settings = table("settings", "value:j")
+companies = table("companies", "name domain website facts:j checked", "domain")
+sources = table(
+    "sources", "kind board company:@companies enabled:i error checked", "kind board"
+)
+jobs = table("jobs", "status done:j errors:j stats:j updated")
+opps = table(
+    "opportunities",
+    "company:@companies title url location market remote category status adjustment:i feedback:i fingerprint",
+    "fingerprint",
+)
+evidence = table(
+    "evidence",
+    "opportunity:@opportunities source:@sources url body digest",
+    "opportunity digest",
+)
+signals = table("signals", "opportunity:@opportunities label mode", "opportunity label")
+contacts = table(
+    "contacts", "company:@companies channel url status checked", "company channel"
+)
+checks = table("verification", "contact:@contacts status detail")
+research = table("research", "company:@companies evidence:@evidence result:j provider")
+requests = table("ai_requests", "provider model tokens:i cachekey result:j error")
+scores = table(
+    "scores",
+    "opportunity:@opportunities total:i breakdown:j confidence quality priority",
+    "opportunity",
+)
+activities = table("activities", "opportunity:@opportunities status note tags")
+followups = table("followups", "opportunity:@opportunities due closed:i")
+reports = table("reports", "period data:j")
+audit = table("audit", "action")
+
+
+revision = "001"
+down_revision = None
+
+
+def upgrade():
+    meta.create_all(op.get_bind())
+
+
+def downgrade():
+    meta.drop_all(op.get_bind())

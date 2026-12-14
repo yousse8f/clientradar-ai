@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+sqlalchemy
+alembic
+psycopg[binary]
+celery[redis]
+httpx
+beautifulsoup4
+dnspython
+email-validator
+argon2-cffi
+tzdata
+python-dotenv
+feedparser
