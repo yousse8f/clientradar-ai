@@ -8,7 +8,7 @@ if os.getenv("APP_ENV") != "production":
     load_dotenv()
 env = os.getenv
 production = env("APP_ENV") == "production"
-external = production and not env("REDIS_URL")
+external = production and not env("REDIS_URL") and env("DISCOVERY_ENABLED") == "1"
 
 
 def database_url(raw, direct=False):
