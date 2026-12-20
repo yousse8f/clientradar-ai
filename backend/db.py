@@ -99,7 +99,7 @@ sources = table(
 jobs = table("jobs", "status done:j errors:j stats:j updated cursor:j")
 opps = table(
     "opportunities",
-    "company:@companies title url location market remote category status adjustment:i feedback:i fingerprint",
+    "company:@companies title url location market remote category status adjustment:i feedback:i fingerprint seen listed:i",
     "fingerprint",
 )
 evidence = table(

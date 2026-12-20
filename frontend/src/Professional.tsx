@@ -65,6 +65,47 @@ export function Professional({ ar, initial, portfolio, api, reload }: any) {
       wait(false);
     }
   }
+  const [review, reviewed] = useState<any>(null);
+  function analyze(text: string, purpose: string, index: number) {
+    return (
+      <>
+        <button
+          type="button"
+          disabled={!text.trim()}
+          onClick={() =>
+            run(async () => {
+              reviewed(null);
+              const result = await api("professional/review", {
+                text,
+                purpose,
+              });
+              reviewed({ ...result, index, text });
+            })
+          }
+        >
+          {t(
+            "Send first 7,500 characters to selected AI for review|إرسال أول ٧٥٠٠ حرف إلى مزود الذكاء المختار للمراجعة",
+          )}
+        </button>
+        {review?.index === index && review.text === text && (
+          <section>
+            <h3>
+              {t(
+                "Review suggestions before adding skills|راجع الاقتراحات قبل إضافة المهارات",
+              )}
+            </h3>
+            <p>
+              {review.skills.join(", ") ||
+                t("No supported skills found|لم يتم العثور على مهارات مدعومة")}
+            </p>
+            {review.evidence.map((v: string, n: number) => (
+              <p key={n}>{v}</p>
+            ))}
+          </section>
+        )}
+      </>
+    );
+  }
   function fields(
     labels: Record<string, string>,
     record: any,
@@ -155,6 +196,18 @@ export function Professional({ ar, initial, portfolio, api, reload }: any) {
                     "Suggest technologies from description|اقتراح تقنيات من الوصف",
                   )}
                 </button>
+                {analyze(
+                  [
+                    w.description,
+                    w.responsibilities,
+                    w.problems,
+                    w.achievements,
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                  "portfolio",
+                  i,
+                )}
                 <button type="button" onClick={() => remove("work", i)}>
                   {t("Remove project|حذف المشروع")}
                 </button>
@@ -247,6 +300,40 @@ export function Professional({ ar, initial, portfolio, api, reload }: any) {
                   v,
                   (d) => change("versions", i, d),
                 )}
+                {Object.keys(v.sections || {}).length > 0 && (
+                  <details>
+                    <summary>
+                      {t("Review detected sections|مراجعة الأقسام المكتشفة")}
+                    </summary>
+                    {Object.keys(v.sections).map((k) => (
+                      <label key={k}>
+                        {t(
+                          (
+                            {
+                              experience: "Experience|الخبرة",
+                              projects: "Projects|المشاريع",
+                              education: "Education|التعليم",
+                              certifications: "Certifications|الشهادات",
+                              languages: "Languages|اللغات",
+                              specialization: "Specialization|التخصص",
+                              seniority: "Seniority|المستوى الوظيفي",
+                              skills: "Skills|المهارات",
+                            } as Record<string, string>
+                          )[k] || k,
+                        )}
+                        <textarea
+                          value={v.sections[k]}
+                          onChange={(e) =>
+                            change("versions", i, {
+                              sections: { ...v.sections, [k]: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </details>
+                )}
+                {analyze(v.text, "cv", i)}
                 <textarea
                   aria-label={t("Extracted text|النص المستخرج")}
                   value={v.text}

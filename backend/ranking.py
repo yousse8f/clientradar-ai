@@ -93,6 +93,7 @@ def evaluate(o, body, ctx, weights, reliable):
             re.I,
         )
     )
+    reasons = ["Role outside technical focus"] if reject else []
     engineering = bool(
         re.search(
             r"\b(engineer\w*|developer|devops|architect|sre|programmer|mlops|full.stack|software|automation|data scientist)\b",
@@ -142,6 +143,29 @@ def evaluate(o, body, ctx, weights, reliable):
     denom = max(1, len(required))
     worldwide = o.remote == "Worldwide signal"
     remote = worldwide and info.get("remote") == "yes"
+    if not remote:
+        reasons.append("Remote eligibility unconfirmed")
+    residence = re.search(
+        r"\bmust (?:reside|live|be based) in (?:the )?(United States|Canada|Australia|United Kingdom|Germany|France|Egypt)(?=[.;\n]|$)",
+        body,
+        re.I,
+    )
+    countries = {
+        "us": "united states",
+        "usa": "united states",
+        "uk": "united kingdom",
+        "canada": "canada",
+        "australia": "australia",
+        "egypt": "egypt",
+        "france": "france",
+        "germany": "germany",
+        "united states": "united states",
+        "united kingdom": "united kingdom",
+    }
+    country = countries.get(info.get("country", "").strip().lower())
+    if residence and country and country != residence[1].lower():
+        reject = True
+        reasons.append("Incompatible residence requirement")
     experience = re.search(
         r"\b(\d{1,2})\+? years? (?:of )?(?:professional )?experience", body, re.I
     )
@@ -157,6 +181,7 @@ def evaluate(o, body, ctx, weights, reliable):
         )
     ):
         reject = True
+        reasons.append("Below minimum experience")
     kind = (
         "freelance"
         if o.category == "freelance"
@@ -172,12 +197,25 @@ def evaluate(o, body, ctx, weights, reliable):
         if re.search(r"\b" + x + r"\b", body, re.I)
     }
     lang = all(x.lower() in info.get("languages", "").lower() for x in languages)
+    selected = {
+        k.strip() for k in info.get("employment", "").lower().split(",") if k.strip()
+    }
+    if selected and kind not in selected:
+        reasons.append("Outside preferred employment types")
+    if not projects:
+        reasons.append("No supporting project")
+    if not lang:
+        reasons.append("Language requirement unconfirmed")
+    if not required:
+        reasons.append("Technical requirements unconfirmed")
+    if missing:
+        reasons.append("Technical evidence missing")
     ratios = [
         len(matched) / denom,
         len(required & supported) / denom,
         int(remote),
         int(bool(experience and years is not None and years >= int(experience[1]))),
-        int(kind in [k.strip() for k in info.get("employment", "").lower().split(",")]),
+        int(kind in selected),
         int(bool(languages and lang)),
         int(
             any(
@@ -197,7 +235,7 @@ def evaluate(o, body, ctx, weights, reliable):
         total = 0
     elif not matched or (specialist and "Low-level systems" in missing):
         total = min(total, 20)
-    elif missing or not remote or not lang or not projects or not engineering:
+    elif reasons or not engineering:
         total = min(total, 59)
     qualified = bool(
         total >= 70
@@ -206,6 +244,7 @@ def evaluate(o, body, ctx, weights, reliable):
         and engineering
     )
     parts.update(
+        Reasons=reasons,
         Preference=o.adjustment + o.feedback * 5,
         Matched=sorted(matched),
         Missing=sorted(missing),
@@ -214,7 +253,7 @@ def evaluate(o, body, ctx, weights, reliable):
         Reliable=reliable,
         Category=kind,
         Decision="Rejected" if reject else "Qualified" if qualified else "Review",
-        Version=2,
+        Version=3,
     )
     return dict(
         total=total,
@@ -267,4 +306,11 @@ def rescore(c):
 
 
 def candidate(o, breakdown):
-    return breakdown.get("Decision") == "Qualified"
+    from datetime import timedelta
+
+    return (
+        breakdown.get("Decision") == "Qualified"
+        and o.get("listed") == 1
+        and o.get("seen")
+        and o["seen"] >= (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+    )

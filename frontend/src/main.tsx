@@ -166,6 +166,11 @@ export function App() {
     }
   }
   useEffect(() => {
+    const resize = () => menu(!mobile());
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  useEffect(() => {
     void load();
   }, []);
   const running = d?.jobs.some((x: any) =>
@@ -230,6 +235,22 @@ export function App() {
     [type, category] = useState(""),
     [sort, order] = useState("score");
   const [focus, focusOn] = useState(0);
+  const [statement, attribute] = useState<any>(null);
+  useEffect(() => {
+    let current = true;
+    attribute(null);
+    if (i === 3 && id)
+      void api("company/" + id + "/description")
+        .then((result) => {
+          if (current) attribute(result);
+        })
+        .catch((e) => {
+          if (current) tell(String(e));
+        });
+    return () => {
+      current = false;
+    };
+  }, [id, i]);
   function detail(n: number, oid = 0) {
     focusOn(oid);
     select(n);
@@ -519,7 +540,14 @@ export function App() {
   const heading = t("Lead pipeline", "الفرص");
   const controls = (
     <>
-      <button onClick={() => lang(!ar)}>{ar ? "EN" : "العربية"}</button>
+      <button
+        onClick={() => {
+          tell("");
+          lang(!ar);
+        }}
+      >
+        {ar ? "EN" : "العربية"}
+      </button>
       <button aria-label="Theme" onClick={() => theme(!dark)}>
         <Moon size={17} />
       </button>
@@ -588,6 +616,14 @@ export function App() {
     if (i === 1)
       return (
         <section>
+          {d.hosted && (
+            <p>
+              {t(
+                "Local scheduling runs only while the server is awake. External scheduling requires an available runner.",
+                "تعمل الجدولة المحلية أثناء تشغيل الخادم فقط. تتطلب الجدولة الخارجية عاملًا متاحًا.",
+              )}
+            </p>
+          )}
           {d.external && (
             <p>
               {t(
@@ -666,12 +702,41 @@ export function App() {
           <section>
             <h2>{c.name}</h2>
             <a href={c.website}>{c.website}</a>
+            <p>
+              {t("Last successful source check", "آخر فحص ناجح للمصدر")} ·{" "}
+              {c.checked || "—"}
+            </p>
+            <p>
+              {t("Recorded listings", "الفرص المسجلة")} ·{" "}
+              {items.filter((x) => x.company === id).length} ·{" "}
+              {t("Qualified", "مؤهلة")} ·{" "}
+              {
+                items.filter(
+                  (x) =>
+                    x.company === id &&
+                    x.score.breakdown.Decision === "Qualified",
+                ).length
+              }
+            </p>
+            {statement && (
+              <section>
+                <b>
+                  {t(
+                    "Employer statement from a listing",
+                    "وصف صاحب العمل في إعلان",
+                  )}
+                </b>
+                <p>{statement.description}</p>
+                <a href={statement.source}>{t("Source", "المصدر")} ↗</a> ·{" "}
+                <bdi>{statement.collected.slice(0, 10)}</bdi>
+              </section>
+            )}
             {c.facts ? (
               pretty(c.facts)
             ) : (
               <p>
                 {t(
-                  "No company profile evidence yet. Add an authorized company page.",
+                  "No independent company page on file. Add an authorized company source.",
                   "لا توجد معلومات موثقة بعد",
                 )}
               </p>
@@ -716,21 +781,45 @@ export function App() {
                 <a href={o.url}>{o.title} ↗</a>
                 <p>
                   {o.location} · {tr(o.remote)} · {tr(o.status)}
+                  <br />
+                  {o.listed === 0
+                    ? t("Absent from latest board", "لم يظهر في أحدث فحص")
+                    : o.seen
+                      ? t("Last seen", "آخر ظهور")
+                      : t("Availability unverified", "التوفر غير مؤكد")}{" "}
+                  {o.seen && (
+                    <bdi>
+                      {new Date(o.seen).toLocaleString(ar ? "ar-EG" : "en-US")}
+                    </bdi>
+                  )}
                 </p>
                 <mark>{o.score.total} / 100</mark> {tr(o.score.priority)} ·{" "}
                 {tr(o.score.confidence)} · {tr(o.score.quality)}
                 {pretty(
                   Object.fromEntries(
                     Object.entries(o.score.breakdown).map(([k, v]) => [
-                      tr(k),
-                      v,
+                      k === "Reliable"
+                        ? t(
+                            "Application link recorded",
+                            "تم تسجيل رابط التقديم",
+                          )
+                        : tr(k),
+                      k === "Reasons" && Array.isArray(v)
+                        ? v.map(tr)
+                        : typeof v === "string"
+                          ? tr(v)
+                          : typeof v === "boolean"
+                            ? v
+                              ? t("Yes", "نعم")
+                              : t("No", "لا")
+                            : v,
                     ]),
                   ),
                 )}
                 <p>
                   {d.signals
                     .filter((x: any) => x.opportunity === o.id)
-                    .map((x: any) => x.label + " (" + x.mode + ")")
+                    .map((x: any) => tr(x.label) + " (" + tr(x.mode) + ")")
                     .join(" · ")}
                 </p>
                 <p>
@@ -747,8 +836,8 @@ export function App() {
                     : t("Review fit", "راجع التوافق")}{" "}
                   ·{" "}
                   {t(
-                    "Confirm Egypt eligibility through the published channel.",
-                    "تحقق من أهلية العمل من مصر عبر القناة المنشورة.",
+                    "Confirm location and work authorization through the published channel.",
+                    "تحقق من الموقع وتصريح العمل عبر القناة المنشورة.",
                   )}
                 </p>
                 <div className="row">
@@ -869,15 +958,20 @@ export function App() {
           <form
             onSubmit={(e) => {
               const f = form(e);
-              try {
-                act("profile", {
-                  ...f,
-                  skills: f.skills.split(","),
-                  markets: JSON.parse(f.markets),
-                });
-              } catch {
-                tell("Invalid JSON");
-              }
+              const markets = Object.fromEntries(
+                Object.keys(p.markets).map((k) => [
+                  k,
+                  Number(f["market-" + k]),
+                ]),
+              );
+              act("profile", {
+                experience: f.experience,
+                portfolio: f.portfolio,
+                projects: f.projects,
+                availability: f.availability,
+                skills: f.skills.split(","),
+                markets,
+              });
             }}
           >
             {[
@@ -886,7 +980,6 @@ export function App() {
               "projects",
               "availability",
               "skills",
-              "markets",
             ].map((k, n) => (
               <label
                 key={k}
@@ -910,13 +1003,34 @@ export function App() {
                           .map((x: any) => x.name)
                           .reverse()
                           .join(", ")
-                      : n === 5
-                        ? JSON.stringify(p.markets)
-                        : p[k] || ""
+                      : p[k] || ""
                   }
                 />
               </label>
             ))}
+            <fieldset hidden={i === 12}>
+              <legend>
+                {t(
+                  "Market allocation · total 100%",
+                  "توزيع الأسواق · المجموع ١٠٠٪",
+                )}
+              </legend>
+              <div className="fields">
+                {Object.keys(p.markets).map((k) => (
+                  <label key={k}>
+                    {tr(k)} %
+                    <input
+                      type="number"
+                      name={"market-" + k}
+                      min={0}
+                      max={100}
+                      defaultValue={p.markets[k]}
+                      required
+                    />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <button>{save}</button>
           </form>
         </>
@@ -963,7 +1077,10 @@ export function App() {
           {list(d.reports, (x) => (
             <details>
               <summary>
-                {tr(x.period)} · {x.created}
+                {tr(x.period)} ·{" "}
+                <bdi>
+                  {new Date(x.created).toLocaleString(ar ? "ar-EG" : "en-US")}
+                </bdi>
               </summary>
               {pretty(x.data)}
             </details>
@@ -1063,6 +1180,8 @@ export function App() {
       return (
         <section>
           {pretty({
+            [t("Last scheduled worker check-in", "آخر اتصال للعامل المجدول")]:
+              d.scheduler || t("No check-in recorded", "لم يُسجّل اتصال"),
             database: d.backend,
             redisConfigured: d.queue,
             metrics: r,
@@ -1072,143 +1191,238 @@ export function App() {
       );
     if (i === 17 || i === 19)
       return (
-        <form
-          onSubmit={(e) => {
-            const f = form(e);
-            act("settings", {
-              ...s,
-              ...(i === 17
-                ? { ...f, automatic: !!f.automatic }
-                : {
-                    target: +f.target,
-                    weights: f.weights.split(",").map(Number),
-                    hour: +f.hour,
-                    retention: +f.retention,
-                    email: !!f.email,
-                  }),
-            });
-          }}
-        >
-          {i === 17 ? (
-            <>
-              {["provider", "fallback"].map((k, n) => (
-                <label key={k}>
-                  {ar ? ["المزود", "البديل"][n] : k}
-                  <select name={k} defaultValue={s[k]}>
-                    {opts([
-                      "off",
-                      ...(d.providers.includes("ollama")
-                        ? ["ollama", "llama"]
-                        : []),
-                      "groq",
-                      "openai",
-                      "gemini",
-                    ])}
-                  </select>
-                </label>
-              ))}
+        <>
+          {i === 19 && (
+            <form
+              onSubmit={(e) => {
+                const data = form(e);
+                if (data.replacement !== data.repeat) {
+                  tell(t("Passwords differ", "كلمتا المرور مختلفتان"));
+                  return;
+                }
+                e.currentTarget.reset();
+                void act("account/password", {
+                  current: data.current,
+                  replacement: data.replacement,
+                });
+              }}
+            >
+              <h2>{t("Owner account", "حساب المالك")}</h2>
               <label>
-                {t("Model", "النموذج")}
+                {t("Current password", "كلمة المرور الحالية")}
                 <input
-                  placeholder="openai/gpt-oss-20b"
-                  name="model"
-                  defaultValue={s.model}
+                  autoComplete="current-password"
+                  type="password"
+                  name="current"
+                  required
                 />
               </label>
-              <label className="row">
-                <input
-                  type="checkbox"
-                  name="automatic"
-                  defaultChecked={s.automatic}
-                />
+              <label>
                 {t(
-                  "Automatically send up to three candidate listings per run to the selected AI providers",
-                  "إرسال ثلاث فرص مرشحة كحد أقصى لكل تشغيل إلى مزودي الذكاء المختارين",
+                  "New password · 20 characters minimum",
+                  "كلمة المرور الجديدة · ٢٠ حرفاً على الأقل",
                 )}
+                <input
+                  autoComplete="new-password"
+                  type="password"
+                  name="replacement"
+                  minLength={20}
+                  maxLength={256}
+                  required
+                />
               </label>
-              <p>
-                {t("Configured providers", "المزودون المهيأون")} ·{" "}
-                {d.providers.join(", ") || t("None", "لا يوجد")}
-              </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async (e) => {
-                  const f = Object.fromEntries(
-                    new FormData(e.currentTarget.form!),
-                  );
-                  wait(true);
-                  status(null);
-                  tell("");
-                  try {
-                    status(
-                      await api("providers/test", {
-                        ...s,
-                        ...f,
-                        automatic: !!f.automatic,
-                      }),
-                    );
-                  } catch (err) {
-                    tell(String(err));
-                  } finally {
-                    wait(false);
-                  }
-                }}
-              >
-                {t("Test inference", "اختبار الاستدلال")}
+              <label>
+                {t("Repeat new password", "تأكيد كلمة المرور")}
+                <input
+                  autoComplete="new-password"
+                  type="password"
+                  name="repeat"
+                  required
+                />
+              </label>
+              <button>
+                {t(
+                  "Change password and sign out other sessions",
+                  "تغيير كلمة المرور وتسجيل الخروج من الجلسات الأخرى",
+                )}
               </button>
-              {health && (
-                <section>
-                  <b>
-                    {health.error
-                      ? t("Test failed", "فشل الاختبار")
-                      : t("Inference succeeded", "نجح الاستدلال")}
-                  </b>
-                  {pretty(health)}
-                </section>
-              )}
-              <h2>{t("Recent AI requests", "طلبات الذكاء الأخيرة")}</h2>
-              {d.ai_history.length
-                ? d.ai_history.map((x: any, index: number) => (
-                    <p key={index}>
-                      {x.created} · {x.provider} / {x.model} · {tr(x.purpose)} ·{" "}
-                      {x.error || t("Success", "نجاح")} · {x.tokens ?? "—"}{" "}
-                      {t("tokens", "رمز")} · {x.latency_ms ?? "—"} ms
-                    </p>
-                  ))
-                : empty}
-            </>
-          ) : (
-            <>
-              {["target", "weights", "retention", "hour"].map((k, n) => (
-                <label key={k}>
-                  {ar
-                    ? [
-                        "الهدف",
-                        "الأوزان · التقنية، المشاريع، الموقع، الخبرة، التوظيف، اللغة، المجال",
-                        "مدة الاحتفاظ بالأيام",
-                        "ساعة القاهرة، -1 للتعطيل",
-                      ][n]
-                    : [
-                        "Daily target",
-                        "Weights · technical, projects, geography, seniority, employment, language, industry",
-                        "Contact retention (days)",
-                        "Discovery hour Cairo (-1 disabled)",
-                      ][n]}
-                  <input name={k} defaultValue={String(s[k])} />
-                </label>
-              ))}
-              <label className="row">
-                <input type="checkbox" name="email" defaultChecked={s.email} />
-                {t("Email daily report to owner", "إرسال التقرير للمالك")}
-              </label>
-            </>
+            </form>
           )}
-          <button>{save}</button>
-        </form>
+          <form
+            onSubmit={(e) => {
+              const f = form(e);
+              act("settings", {
+                ...s,
+                ...(i === 17
+                  ? { ...f, automatic: !!f.automatic }
+                  : {
+                      target: +f.target,
+                      company_limit: +f.company_limit,
+                      source_limit: +f.source_limit,
+                      weights: f.weights.split(",").map(Number),
+                      hour: +f.hour,
+                      retention: +f.retention,
+                      email: !!f.email,
+                    }),
+              });
+            }}
+          >
+            {i === 17 ? (
+              <>
+                {["provider", "fallback"].map((k, n) => (
+                  <label key={k}>
+                    {ar ? ["المزود", "البديل"][n] : k}
+                    <select name={k} defaultValue={s[k]}>
+                      {opts([
+                        "off",
+                        ...(d.providers.includes("ollama")
+                          ? ["ollama", "llama"]
+                          : []),
+                        "groq",
+                        "openai",
+                        "gemini",
+                      ])}
+                    </select>
+                  </label>
+                ))}
+                <label>
+                  {t("Model", "النموذج")}
+                  <input
+                    placeholder="openai/gpt-oss-20b"
+                    name="model"
+                    defaultValue={s.model}
+                  />
+                </label>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    name="automatic"
+                    defaultChecked={s.automatic}
+                  />
+                  {t(
+                    "Automatically send up to three candidate listings per run to the selected AI providers",
+                    "إرسال ثلاث فرص مرشحة كحد أقصى لكل تشغيل إلى مزودي الذكاء المختارين",
+                  )}
+                </label>
+                <p>
+                  {t("Configured providers", "المزودون المهيأون")} ·{" "}
+                  {d.providers.join(", ") || t("None", "لا يوجد")}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async (e) => {
+                    const f = Object.fromEntries(
+                      new FormData(e.currentTarget.form!),
+                    );
+                    wait(true);
+                    status(null);
+                    tell("");
+                    try {
+                      status(
+                        await api("providers/test", {
+                          ...s,
+                          ...f,
+                          automatic: !!f.automatic,
+                        }),
+                      );
+                    } catch (err) {
+                      tell(String(err));
+                    } finally {
+                      wait(false);
+                    }
+                  }}
+                >
+                  {t("Test inference", "اختبار الاستدلال")}
+                </button>
+                {health && (
+                  <section>
+                    <b>
+                      {health.error
+                        ? t("Test failed", "فشل الاختبار")
+                        : t("Inference succeeded", "نجح الاستدلال")}
+                    </b>
+                    {pretty(health)}
+                  </section>
+                )}
+                <h2>{t("Recent AI requests", "طلبات الذكاء الأخيرة")}</h2>
+                {d.ai_history.length
+                  ? d.ai_history.map((x: any, index: number) => (
+                      <p key={index}>
+                        {x.created} · {x.provider} / {x.model} · {tr(x.purpose)}{" "}
+                        · {x.error || t("Success", "نجاح")} · {x.tokens ?? "—"}{" "}
+                        {t("tokens", "رمز")} · {x.latency_ms ?? "—"} ms
+                      </p>
+                    ))
+                  : empty}
+              </>
+            ) : (
+              <>
+                {[
+                  "target",
+                  "weights",
+                  "retention",
+                  "hour",
+                  "company_limit",
+                  "source_limit",
+                ].map((k, n) => (
+                  <label key={k}>
+                    {ar
+                      ? [
+                          "الهدف",
+                          "الأوزان · التقنية، المشاريع، الموقع، الخبرة، التوظيف، اللغة، المجال",
+                          "مدة الاحتفاظ بالأيام",
+                          "ساعة القاهرة، -1 للتعطيل",
+                          "الحد اليومي للترشيحات لكل شركة",
+                          "الحد اليومي للترشيحات لكل مصدر",
+                        ][n]
+                      : [
+                          "Daily target",
+                          "Weights · technical, projects, geography, seniority, employment, language, industry",
+                          "Contact retention (days)",
+                          "Discovery hour Cairo (-1 disabled)",
+                          "Daily shortlist per company",
+                          "Daily shortlist per source",
+                        ][n]}
+                    <input
+                      name={k}
+                      defaultValue={String(
+                        s[k] ?? (k === "company_limit" ? 10 : 40),
+                      )}
+                    />
+                  </label>
+                ))}
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    name="email"
+                    defaultChecked={s.email}
+                  />
+                  {t("Email daily report to owner", "إرسال التقرير للمالك")}
+                </label>
+              </>
+            )}
+            <button>{save}</button>
+          </form>
+        </>
       );
     return (
       <section>
+        {i === 13 && (
+          <div className="row">
+            {statuses.map((x) => (
+              <button
+                key={x}
+                onClick={() => {
+                  filterStage(x);
+                  skip(0);
+                }}
+              >
+                {tr(x)} · {items.filter((o) => o.status === x).length}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="row justify-between">
           {find}
           <select

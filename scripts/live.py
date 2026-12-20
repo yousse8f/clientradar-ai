@@ -31,6 +31,23 @@ with tempfile.TemporaryDirectory() as tmp:
                 c, companies, name=name, website="https://" + domain, domain=domain
             )
             add(c, sources, kind="greenhouse", board=board, company=cid, enabled=1)
+    if "--company" in sys.argv:
+        from research_engine.sources import fetch, parse
+        from backend.discovery import ingest
+
+        with engine.begin() as c:
+            co = one(c, companies, domain="canonical.com")
+            for kind, url in [
+                ("company", "https://canonical.com/"),
+                ("contact", "https://canonical.com/contact-us"),
+            ]:
+                source = add(c, sources, kind=kind, board=url, company=co.id, enabled=0)
+                ingest(
+                    c, one(c, sources, id=source), next(parse(kind, fetch(url), url))
+                )
+            assert one(c, companies, id=co.id).facts["description"]
+            assert one(c, contacts, company=co.id, channel=url).status == "Published"
+            print("Official company description and public contact page confirmed")
     if "--ai" in sys.argv:
         from dotenv import dotenv_values
         from backend.db import settings, edit, config
@@ -133,6 +150,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 round(time.perf_counter() - t, 3),
             )
             assert res.is_success
+        from backend.main import description
+
+        with engine.connect() as c:
+            co = one(c, companies, domain="canonical.com")
+            print("Attributed employer statement", bool(description(co.id)))
+            print(
+                "Contact addresses", sum("@" in x["channel"] for x in rows(c, contacts))
+            )
+            print(
+                "Unique listing companies", len({x["company"] for x in rows(c, opps)})
+            )
+            print("Rejected", data["rejected"], "review", data["unverified"])
         if "--ai" in sys.argv:
             d = res.json()
             print(

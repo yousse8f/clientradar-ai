@@ -26,6 +26,16 @@ export function visible(i: number, o: any) {
 }
 
 export const translations: Record<string, string> = {
+  Reasons: "أسباب التقييم",
+  "Incompatible residence requirement": "شرط الإقامة غير متوافق",
+  "Remote eligibility unconfirmed": "أهلية العمل عن بعد غير مؤكدة",
+  "Role outside technical focus": "وظيفة خارج التخصص التقني",
+  "Technical requirements unconfirmed": "المتطلبات التقنية غير مؤكدة",
+  "Technical evidence missing": "أدلة المهارات التقنية غير كافية",
+  "Below minimum experience": "الخبرة أقل من الحد الأدنى",
+  "Outside preferred employment types": "خارج أنماط التوظيف المفضلة",
+  "Language requirement unconfirmed": "متطلب اللغة غير مؤكد",
+  "No supporting project": "لا يوجد مشروع داعم",
   Technical: "المهارات التقنية",
   Projects: "المشاريع",
   Geography: "الموقع",

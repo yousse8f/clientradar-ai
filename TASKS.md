@@ -29,3 +29,9 @@
 - [x] Test compact overview, public board batch import, duplicate replay, provider diagnostics, 20 views and TLS restart locally.
 - [x] Deploy through SnapDeploy, verify dashboard discovery, direct scheduler replay, CRM note, report exports and memory samples.
 - [ ] Resolve GitHub account billing lock through support, verify hosted runner and cron. Test free-tier inference after secure key provisioning. See PROGRESS.md.
+
+## Permanent operation and matching · 2026-12-20
+- [x] Reproduce Canonical from the public board, replace scoring and dropdown, add profile, CV and portfolio evidence and owner password rotation.
+- [x] Exercise real company description, public contact page, source replay and synthetic browser journey. See docs/ACCEPTANCE.md.
+- [x] Add bounded worker catch-up, retries, heartbeat and availability checks. No temporary observation requirement.
+- [ ] Verify live owner access, Groq inference, external runner unlock, no-sleep hosting and remaining dashboard acceptance gaps.

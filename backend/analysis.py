@@ -116,6 +116,17 @@ def analyze_new(limit=3):
         cfg = config(c)
         if not cfg.get("automatic") or cfg["provider"] == "off":
             return {}
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        used = c.scalar(
+            sa.select(sa.func.count())
+            .select_from(requests)
+            .where(requests.c.created >= cutoff)
+        )
+        limit = min(limit, (12 - used) // 2)
+        if limit <= 0:
+            return {"ai_budget_exhausted": 1}
         latest = (
             sa.select(sa.func.max(evidence.c.id))
             .where(evidence.c.opportunity == opps.c.id)

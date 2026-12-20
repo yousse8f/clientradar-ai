@@ -24,16 +24,16 @@ def prepare():
                 if len(password.strip()) < (20 if production else 14):
                     raise ValueError("Check INITIAL_PASSWORD")
                 initialize(c, password)
-            from .db import settings, config, edit
+            from .db import settings, config, edit, add, audit
             from .ranking import rescore, WEIGHTS
 
             cfg = config(c)
             if len(cfg["weights"]) == 5:
-                from .db import add, audit
-
                 add(c, audit, action="Previous weights " + str(cfg["weights"]))
                 edit(c, settings, 1, value={**cfg, "weights": WEIGHTS})
+            if not one(c, audit, action="Matching revision 3"):
                 rescore(c)
+                add(c, audit, action="Matching revision 3")
     finally:
         db.dispose()
     os.environ.pop("INITIAL_PASSWORD", None)
@@ -93,6 +93,18 @@ if __name__ == "__main__":
             f"Startup failed ({type(exc).__name__}). Check PORT, TLS, migrations and owner configuration."
         )
     print("Schema and owner ready")
+    from .db import external, production
+
+    if (
+        production
+        and not external
+        and not os.getenv("REDIS_URL")
+        and os.getenv("HOSTED_SCHEDULER", "1") == "1"
+    ):
+        from threading import Thread
+        from .scheduled import hosted_worker
+
+        Thread(target=hosted_worker, name="discovery-scheduler", daemon=True).start()
     uvicorn.run(
         app,
         host="0.0.0.0",

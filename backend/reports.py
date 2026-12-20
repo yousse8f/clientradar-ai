@@ -31,10 +31,32 @@ def summary(c, period, brief=False):
             sa.select(scores).join(opps).where(opps.c.created >= cutoff)
         ).mappings()
     }
-    channels = recent(contacts, contacts.c.status)
+    channels = recent(contacts, contacts.c.status, contacts.c.channel)
     from .ranking import candidate
 
     relevant = [o for o in listings if candidate(o, sc[o["id"]]["breakdown"])]
+    cfg = config(c)
+    source_by_id = dict(
+        c.execute(
+            sa.select(evidence.c.opportunity, evidence.c.source)
+            .join(opps)
+            .where(opps.c.created >= cutoff)
+            .order_by(evidence.c.id)
+        ).all()
+    )
+    by_company, by_source = Counter(), Counter()
+    selected = []
+    for o in sorted(relevant, key=lambda o: (-sc[o["id"]]["total"], o["id"])):
+        company, source = o["company"], source_by_id.get(o["id"])
+        day = datetime.fromisoformat(o["created"]).astimezone(cairo).date()
+        if by_company[company, day] >= cfg.get("company_limit", 10) or by_source[
+            source, day
+        ] >= cfg.get("source_limit", 40):
+            continue
+        by_company[company, day] += 1
+        by_source[source, day] += 1
+        selected.append(o)
+    relevant = selected
     unique = len({o["company"] for o in relevant})
     target = config(c)["target"] * {"daily": 1, "weekly": 7, "monthly": 30}[period]
     distribution = Counter(o["market"] for o in listings)
@@ -48,6 +70,11 @@ def summary(c, period, brief=False):
         rejected=sum(x["breakdown"].get("Decision") == "Rejected" for x in sc.values()),
         unverified=sum(x["breakdown"].get("Decision") == "Review" for x in sc.values()),
         completion=round(len(relevant) * 100 / target, 1),
+        published_addresses=sum(
+            "@" in x["channel"]
+            and x["status"] in ("Published", "Domain Valid", "Verified")
+            for x in channels
+        ),
         published=sum(
             x["status"] in ("Published", "Domain Valid", "Verified") for x in channels
         ),
@@ -70,7 +97,7 @@ def summary(c, period, brief=False):
         top=sorted(
             [
                 dict(title=o["title"], url=o["url"], score=sc[o["id"]]["total"])
-                for o in listings
+                for o in relevant
             ],
             key=lambda x: -x["score"],
         )[:10],
@@ -84,6 +111,14 @@ def summary(c, period, brief=False):
         else None,
         source_errors=sum(len(j["errors"]) for j in runs),
         duplicates=sum(j["stats"].get("duplicates", 0) for j in runs),
+        worker_recoveries=sum(j["stats"].get("recoveries", 0) for j in runs),
+        worker_retries=sum(j["stats"].get("retries", 0) for j in runs),
+        ai_failure_percent=round(100 * sum(bool(x["error"]) for x in ai) / len(ai), 2)
+        if ai
+        else None,
+        missing_project_evidence=sum(
+            not x["breakdown"].get("Supporting") for x in sc.values()
+        ),
         ai_requests=len(ai),
         ai_failed=sum(bool(a["error"]) for a in ai),
         tokens=sum(a["tokens"] or 0 for a in ai),

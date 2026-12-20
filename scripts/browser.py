@@ -15,6 +15,35 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.executable, "-m", *args], check=True)
     from backend.main import app, engine
 
+    # Synthetic evidence stays in the disposable browser database.
+    from backend.db import add, companies, sources, one
+    from backend.discovery import board_batch
+    from research_engine.sources import Item
+
+    with engine.begin() as c:
+        cid = add(
+            c,
+            companies,
+            name="Lab fixture",
+            domain="example.org",
+            website="https://example.org",
+        )
+        sid = add(
+            c, sources, kind="greenhouse", board="fixture", company=cid, enabled=0
+        )
+        board_batch(
+            c,
+            one(c, sources, id=sid),
+            [
+                Item(
+                    title="Firmware engineer" if n == 0 else f"Python developer {n}",
+                    url=f"https://example.org/{n}",
+                    location="Remote worldwide",
+                    body="C programming and device drivers" if n == 0 else "Python",
+                )
+                for n in range(55)
+            ],
+        )
     server = uvicorn.Server(uvicorn.Config(app, port=8793, log_level="warning"))
     thread = threading.Thread(target=server.run)
     thread.start()

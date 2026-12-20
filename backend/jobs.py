@@ -1,5 +1,5 @@
 from .db import *
-from .discovery import collect, ingest, board_batch
+from .discovery import collect, ingest, board_batch, reconcile
 from .verify import purge
 from celery import Celery
 from types import SimpleNamespace
@@ -65,6 +65,13 @@ def run(id):
     done = list(job.done)
     errors = {}
     cursor = job.cursor or {}
+
+    def locked_running(c):
+        return (
+            c.scalar(sa.select(jobs.c.status).where(jobs.c.id == id).with_for_update())
+            == "Running"
+        )
+
     for record in batch:
         s = SimpleNamespace(**record)
         if s.id in done:
@@ -80,7 +87,7 @@ def run(id):
             )
             for offset in range(first, len(items), 20):
                 with engine.begin() as c:
-                    if one(c, jobs, id=id).status != "Running":
+                    if not locked_running(c):
                         return
                     pending = dict(stats)
                     chunk = items[offset : offset + 20]
@@ -100,10 +107,11 @@ def run(id):
         except Exception as exc:
             errors[str(s.id)] = type(exc).__name__
         with engine.begin() as c:
-            if one(c, jobs, id=id).status != "Running":
+            if not locked_running(c):
                 return
             edit(c, sources, s.id, error=errors.get(str(s.id)), checked=now())
             if s.company and s.id in done:
+                reconcile(c, s, items)
                 edit(c, companies, s.company, checked=now())
             edit(
                 c,

@@ -181,6 +181,8 @@ def listing_data(company, x):
         str(company) + "|" + x.url.split("?utm_")[0] + "|" + title.casefold().strip()
     )
     fields = dict(
+        listed=1,
+        seen=now(),
         location=x.location,
         remote=eligibility(title, x.location, text),
         market=market(x.location),
@@ -306,3 +308,16 @@ def board_batch(c, s, items):
         if batch:
             c.execute(table.insert().values(batch))
     return results
+
+
+def reconcile(c, source, items):
+    """Only a successful full-board pass may mark a posting absent."""
+    if source.kind not in ("greenhouse", "ashby", "lever") or not source.company:
+        return
+    known = sa.select(evidence.c.opportunity).where(evidence.c.source == source.id)
+    scope = sa.and_(opps.c.company == source.company, opps.c.id.in_(known))
+    current = {x.url for x in items}
+    c.execute(opps.update().where(scope, opps.c.url.not_in(current)).values(listed=0))
+    c.execute(
+        opps.update().where(scope, opps.c.url.in_(current)).values(listed=1, seen=now())
+    )

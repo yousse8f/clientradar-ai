@@ -59,7 +59,8 @@ async def guard(r: Request, call_next):
     if r.method != "GET" and (
         r.headers.get("x-radar") != "1"
         or not r.headers.get("content-length", "").isdigit()
-        or int(r.headers["content-length"]) > {"/api/cv": 3000000, "/api/details": 320000}.get(r.url.path, 64000)
+        or int(r.headers["content-length"])
+        > {"/api/cv": 3000000, "/api/details": 320000}.get(r.url.path, 64000)
     ):
         from fastapi.responses import Response
 
@@ -153,3 +154,31 @@ api = APIRouter(prefix="/api", dependencies=[Depends(owner)])
 def logout(id: int = Depends(owner)):
     with engine.begin() as c:
         c.execute(sessions.delete().where(sessions.c.id == id))
+
+
+class PasswordChange(Input):
+    current: str = Field(max_length=256)
+    replacement: str = Field(min_length=20, max_length=256)
+
+
+@api.post("/account/password")
+def change_password(data: PasswordChange, session: int = Depends(owner)):
+    throttle("password-change", 4)
+    if data.current == data.replacement or len(data.replacement.strip()) < 20:
+        raise HTTPException(
+            422, "Choose a different password of at least 20 characters"
+        )
+    with engine.begin() as c, password_gate:
+        user = c.execute(
+            sa.select(users).where(users.c.id == 1).with_for_update()
+        ).first()
+        hasher = PasswordHasher()
+        try:
+            hasher.verify(user.password, data.current)
+        except VerificationError:
+            raise HTTPException(403, "Incorrect current password")
+        edit(c, users, user.id, password=hasher.hash(data.replacement))
+        c.execute(
+            sessions.delete().where(sessions.c.owner == 1, sessions.c.id != session)
+        )
+    return True

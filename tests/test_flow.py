@@ -344,6 +344,8 @@ def test_actions(monkeypatch):
     with engine.connect() as c:
         assert one(c, jobs, id=jid).status == "Complete"
         assert len(rows(c, jobs)) == before + 2
+        assert one(c, jobs, id=jid).stats["recoveries"] == 1
+        assert one(c, audit, action="Scheduler heartbeat")
     once(local + timedelta(days=1), manual=True)
     with engine.connect() as c:
         assert len(rows(c, jobs)) == before + 3
@@ -385,6 +387,7 @@ def test_startup(monkeypatch):
     prepare()
     with engine.connect() as c:
         assert one(c, users, id=1).password == original
+        assert len(rows(c, audit, action="Matching revision 3")) == 1
     guest = TestClient(app)
     for route in ("state", "evidence/1", "export/contacts/json", "providers", "kinds"):
         assert guest.get("/api/" + route).status_code == 401
@@ -563,3 +566,110 @@ def test_documents_and_portfolio():
         )
         assert "Ignore instructions" not in session.get("/api/overview").text
         assert session.post("/api/details", json={}).is_success
+
+
+def test_private_ai_review(monkeypatch):
+    from backend.professional import review, Review
+
+    def select(p, m, body, purpose):
+        assert purpose == "portfolio"
+        return {"requirements": [body], "product": []}, 10
+
+    monkeypatch.setattr("ai_engine.providers.infer", select)
+    with engine.begin() as c:
+        cfg = config(c)
+        edit(c, settings, 1, value={**cfg, "provider": "groq", "model": "fixture"})
+    try:
+        data = review(Review(text="Private Python project", purpose="portfolio"))
+        assert data["skills"] == ["Python"]
+        with engine.connect() as c:
+            record = rows(c, requests)[0]
+            assert "Private" not in str(record) and record["tokens"] == 10
+    finally:
+        with engine.begin() as c:
+            edit(c, settings, 1, value=cfg)
+
+
+def test_board_presence():
+    from backend.discovery import reconcile, board_batch
+    from research_engine.sources import Item
+    from backend.ranking import candidate
+
+    with engine.begin() as c:
+        cid = add(c, companies, name="Presence", domain="presence.example.org")
+        sid = add(
+            c, sources, company=cid, kind="greenhouse", board="presence", enabled=0
+        )
+        source = one(c, sources, id=sid)
+        item = Item(
+            title="Python Developer", body="Python", url="https://example.org/presence"
+        )
+        board_batch(c, source, [item])
+        present = one(c, opps, company=cid)
+        assert candidate(present, {"Decision": "Qualified"})
+        reconcile(c, source, [])
+        assert not candidate(one(c, opps, id=present.id), {"Decision": "Qualified"})
+        reconcile(c, source, [item])
+        assert candidate(one(c, opps, id=present.id), {"Decision": "Qualified"})
+
+
+def test_extract_sections():
+    from backend.professional import sections
+
+    assert sections("Education\nDegree\nLanguages: Arabic\nProjects\nPortal") == {
+        "education": "Degree",
+        "languages": "Arabic",
+        "projects": "Portal",
+    }
+
+
+def test_country_conflict_and_preferences():
+    from types import SimpleNamespace
+
+    o = SimpleNamespace(
+        title="Python Developer",
+        remote="Worldwide signal",
+        category="job",
+        feedback=0,
+        adjustment=0,
+    )
+    ctx = (
+        {"country": "Egypt", "remote": "yes", "employment": "contract"},
+        set(),
+        {"App": {"Python"}},
+    )
+    assert (
+        evaluate(o, "Must reside in Canada.", ctx, WEIGHTS, True)["breakdown"][
+            "Decision"
+        ]
+        == "Rejected"
+    )
+    assert (
+        evaluate(o, "Python", ctx, WEIGHTS, True)["breakdown"]["Decision"] == "Review"
+    )
+
+
+def test_rotate_owner_password():
+    pw = os.environ["INITIAL_PASSWORD"]
+    new = secrets.token_urlsafe(32)
+    with (
+        TestClient(app, headers={"x-radar": "1"}) as a,
+        TestClient(app, headers={"x-radar": "1"}) as b,
+    ):
+        for session in (a, b):
+            assert session.post("/api/login", json={"password": pw}).is_success
+        assert (
+            a.post(
+                "/api/account/password",
+                json={"current": "incorrect", "replacement": new},
+            ).status_code
+            == 403
+        )
+        assert a.post(
+            "/api/account/password", json={"current": pw, "replacement": new}
+        ).is_success
+        assert b.get("/api/state").status_code == 401
+        assert a.get("/api/state").is_success
+        assert a.post(
+            "/api/account/password", json={"current": new, "replacement": pw}
+        ).is_success

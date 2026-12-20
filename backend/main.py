@@ -17,6 +17,8 @@ class Options(Input):
     hour: int = Field(ge=-1, le=23)
     email: bool
     automatic: bool = False
+    company_limit: int = Field(default=10, ge=1, le=1000)
+    source_limit: int = Field(default=40, ge=1, le=2000)
 
 
 class Profile(Input):
@@ -72,10 +74,23 @@ def progress_rows(c):
 
 @api.get("/overview")
 def overview():
+    from datetime import timedelta
+
     with engine.connect() as c:
+        fresh = sa.and_(
+            opps.c.listed == 1,
+            opps.c.seen
+            >= (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat(),
+        )
         top = (
             sa.select(scores.c.opportunity)
-            .order_by(scores.c.total.desc(), scores.c.opportunity.desc())
+            .join(opps)
+            .where(opps.c.listed.is_distinct_from(0))
+            .order_by(
+                sa.case((fresh, 1), else_=0).desc(),
+                scores.c.total.desc(),
+                scores.c.opportunity.desc(),
+            )
             .limit(8)
         )
 
@@ -89,10 +104,14 @@ def overview():
 
         listings = select_rows(opps, opps.c.id.in_(top))
         ids = [o["id"] for o in listings]
+        ratings = select_rows(scores, scores.c.opportunity.in_(ids))
+        by_id = {o["id"]: o for o in listings}
+        for row in ratings:
+            apply_availability(by_id[row["opportunity"]], row)
         return dict(
             compact=True,
             external=external,
-            profiles=[{"markets":one(c,profile,owner=1).markets}],
+            profiles=[{"markets": one(c, profile, owner=1).markets}],
             settings=config(c),
             today=summary(c, "daily", brief=True),
             sources=rows(c, sources),
@@ -101,13 +120,22 @@ def overview():
             companies=select_rows(
                 companies, companies.c.id.in_([o["company"] for o in listings])
             ),
-            scores=select_rows(scores, scores.c.opportunity.in_(ids)),
+            scores=ratings,
             high=c.scalar(
                 sa.select(sa.func.count())
                 .select_from(scores)
-                .where(scores.c.total >= 70)
+                .join(opps)
+                .where(scores.c.priority == "High", fresh)
             ),
         )
+
+
+def apply_availability(o, row):
+    if row["breakdown"].get("Decision") == "Qualified" and not candidate(
+        o, row["breakdown"]
+    ):
+        row["breakdown"]["Decision"] = "Review"
+        row["priority"] = "Low"
 
 
 @api.get("/state")
@@ -132,9 +160,21 @@ def state():
                 reports,
             ]
         }
+        by_id = {o["id"]: o for o in data["opportunities"]}
+        for row in data["scores"]:
+            apply_availability(by_id[row["opportunity"]], row)
         data.update(
             settings=config(c),
             today=summary(c, "daily"),
+            hosted=production
+            and not external
+            and not env("REDIS_URL")
+            and env("HOSTED_SCHEDULER", "1") == "1",
+            scheduler=c.scalar(
+                sa.select(sa.func.max(audit.c.created)).where(
+                    audit.c.action == "Scheduler heartbeat"
+                )
+            ),
             backend=engine.dialect.name,
             external=external,
             queue=bool(env("REDIS_URL")),
@@ -152,6 +192,37 @@ def state():
         return data
 
 
+@api.get("/company/{id}/description")
+def description(id: int):
+    """Find an attributed employer statement in an already authorized listing."""
+    with engine.connect() as c:
+        company = one(c, companies, id=id)
+        if not company:
+            raise HTTPException(404)
+        statement = re.compile(
+            r"(?<!\w)"
+            + re.escape(company.name)
+            + r"\s+(?:is|provides|builds|offers|develops|creates|operates)\s+[^.!?\n]{18,450}[.!?]",
+            re.I,
+        )
+        recent = (
+            sa.select(evidence.c.body, evidence.c.url, evidence.c.created)
+            .join(opps)
+            .where(opps.c.company == id)
+            .order_by(evidence.c.id.desc())
+            .limit(20)
+        )
+        for row in c.execute(recent):
+            found = statement.search(row.body)
+            if found and "@" not in found[0]:
+                return {
+                    "description": found[0],
+                    "source": row.url,
+                    "collected": row.created,
+                }
+    return None
+
+
 @api.get("/evidence/{id}")
 def proof(id: int):
     with engine.connect() as c:
@@ -167,7 +238,7 @@ def forget(id: int):
 
 from ai_engine.providers import available
 from .analysis import history, investigate, probe
-from .ranking import rescore
+from .ranking import rescore, candidate
 from research_engine.sources import safe, endpoint, gated, boards
 import httpx
 
@@ -377,11 +448,15 @@ def export(
                 analyses[r.opportunity] = {"provider": r.provider, **r.result}
             for x in records:
                 sc = byid[x["id"]]
+                apply_availability(x, sc)
                 co = firms[x["company"]]
                 facts = co["facts"] or {}
                 skills = sc["breakdown"]["Matched"]
                 x.update(
                     score=sc["total"],
+                    decision=sc["breakdown"].get("Decision"),
+                    missing=sc["breakdown"].get("Missing"),
+                    supporting_projects=sc["breakdown"].get("Supporting"),
                     company_name=co["name"],
                     published_channel=x["url"]
                     if (co["id"], x["url"]) in channels
@@ -399,7 +474,7 @@ def export(
                         + x["title"]
                         + " and confirm eligibility."
                     )
-                    if skills
+                    if skills and sc["breakdown"].get("Decision") == "Qualified"
                     else "Review fit first.",
                 )
     buf = io.StringIO()

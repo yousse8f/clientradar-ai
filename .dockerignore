@@ -3,6 +3,7 @@
 !frontend/package*.json
 !frontend/src/**
 !frontend/index.html
+!frontend/public/radar.svg
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !backend/
