@@ -10,11 +10,14 @@ def hashtext(text):
 def remote(text):
     t = text.lower()
     if re.search(
-        r"(us|usa|u\.s\.|uk|canada|europe|emea|eu|united states|india)[ -]only|must (be|reside|live)|work authorization|authorized to work|remote\s*[-(,:/ ]+\s*(us\b|usa|uk\b|europe|canada|united states|emea|india)",
+        r"(?i)\b(?:home based|remote)\s*[-–,( /]+(?:americas|apac|emea|europe|canada|us|usa|uk|united states|australia|india)\b",
+        text,
+    ) or re.search(
+        r"\b(us|usa|u\.s\.|uk|canada|europe|emea|eu|united states|india)[ -]only|must (be|reside|live)|work authorization|authorized to work|remote\s*[-(,:/ ]+\s*(us\b|usa|uk\b|europe|canada|united states|emea|india)",
         t,
     ):
         return "Restricted / check"
-    if re.search(r"\b(remote|distributed)\b", t):
+    if re.search(r"\b(remote|home based)\b", t):
         if re.search(
             r"worldwide|anywhere in the world|globally remote|global remote|remote anywhere",
             t,
@@ -22,6 +25,25 @@ def remote(text):
             return "Worldwide signal"
         return "Remote / unknown"
     return "Unknown"
+
+
+def eligibility(title, location, body):
+    signal = remote(title + " " + location + " " + body)
+    if signal == "Restricted / check":
+        return signal
+    if re.search(
+        r"\b(us|usa|uk|canada|united states|americas|apac|emea|europe|australia|india)\b",
+        location,
+        re.I,
+    ) and re.search(r"\b(remote|home based)\b", location, re.I):
+        return "Restricted / check"
+    if location and not re.search(
+        r"\b(remote|worldwide|anywhere|global|home based)\b", location, re.I
+    ):
+        return "Restricted / check" if signal != "Unknown" else signal
+    if re.search(r"\b(?:hybrid|on.site|in.office)\b", title + " " + location, re.I):
+        return "Restricted / check"
+    return signal
 
 
 def market(loc):
@@ -66,17 +88,8 @@ def ingest(c, s, x):
     if x.category == "contact":
         publish(c, company, x.url, x.body)
         return "pages"
-    text = re.sub(r"\S+@\S+", "[redacted]", x.body)[:30000]
-    title = re.sub(r"\S+@\S+", "[redacted]", x.title)[:250]
-    key = hashtext(
-        str(company) + "|" + x.url.split("?utm_")[0] + "|" + title.casefold().strip()
-    )
+    title, body, key, fields = listing_data(company, x)
     existing = one(c, opps, fingerprint=key)
-    fields = dict(
-        location=x.location,
-        remote=remote(title + " " + x.location + " " + text),
-        market=market(x.location),
-    )
     if existing:
         oid = existing.id
         edit(c, opps, oid, **fields)
@@ -94,7 +107,6 @@ def ingest(c, s, x):
             feedback=0,
             **fields,
         )
-    body = title + " " + x.location + " " + text
     digest = hashtext(body)
     if not one(c, evidence, opportunity=oid, digest=digest):
         add(
@@ -114,20 +126,8 @@ def ingest(c, s, x):
             label=x.category,
             mode="listing" if x.category in ["job", "freelance"] else "review",
         )
-        for label, pattern in {
-            "Backend": "backend|back-end",
-            "Cloud": "aws|azure|cloud|gcp",
-            "DevOps": "devops|kubernetes|docker",
-            "Mobile": "android|ios|mobile",
-            "MVP": "mvp",
-            "Integration": "api|integration",
-            "Data": "postgres|database|sql",
-            "Contract": "contractor|freelance",
-            "Expansion": "expanding|team growth",
-            "Collaboration": "collaborat(e|ion)",
-        }.items():
-            if re.search(r"\b(" + pattern + r")\b", body, re.I):
-                add(c, signals, opportunity=oid, label=label, mode="keyword")
+        for label in keywords(body):
+            add(c, signals, opportunity=oid, label=label, mode="keyword")
     if x.category in ["job", "freelance"] and not one(
         c, contacts, company=company, channel=x.url
     ):
@@ -147,3 +147,162 @@ def ingest(c, s, x):
 def collect(s):
     url = endpoint(s.kind, s.board)
     return list(parse(s.kind, fetch(url), url))
+
+
+def keywords(body):
+    for label, pattern in {
+        "Backend": "backend|back-end",
+        "Cloud": "aws|azure|cloud|gcp",
+        "DevOps": "devops|kubernetes|docker",
+        "Mobile": "android|ios|mobile",
+        "MVP": "mvp",
+        "Integration": "api|integration",
+        "Data": "postgres|database|sql",
+        "Contract": "contractor|freelance",
+        "Expansion": "expanding|team growth",
+        "Collaboration": "collaborat(e|ion)",
+    }.items():
+        if re.search(r"\b(" + pattern + r")\b", body, re.I):
+            yield label
+
+
+def listing_data(company, x):
+    text = re.sub(r"\S+@\S+", "[redacted]", x.body)[:30000]
+    title = re.sub(r"\S+@\S+", "[redacted]", x.title)[:250]
+    key = hashtext(
+        str(company) + "|" + x.url.split("?utm_")[0] + "|" + title.casefold().strip()
+    )
+    fields = dict(
+        location=x.location,
+        remote=eligibility(title, x.location, text),
+        market=market(x.location),
+    )
+
+    return title, title + " " + x.location + " " + text, key, fields
+
+
+def board_batch(c, s, items):
+    """Batch new board rows. Changed evidence uses the normal update path."""
+    from types import SimpleNamespace
+    from .ranking import score, match
+
+    pending = {}
+    results = []
+    for x in items:
+        safe(x.url)
+        if "@" in x.location or "@" in x.url:
+            results.append("skipped")
+            continue
+        title, body, key, fields = listing_data(s.company, x)
+        if key in pending:
+            results.append("duplicates")
+        pending[key] = (x, title, body, fields)
+    if not pending:
+        return results
+    latest = (
+        sa.select(evidence.c.digest)
+        .where(evidence.c.opportunity == opps.c.id)
+        .order_by(evidence.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    query = sa.select(opps, latest.label("digest")).where(
+        opps.c.fingerprint.in_(pending.keys())
+    )
+    existing = {r.fingerprint: r for r in c.execute(query)}
+    known = set(
+        c.scalars(
+            sa.select(contacts.c.channel).where(
+                contacts.c.company == s.company,
+                contacts.c.channel.in_([x.url for x in items]),
+            )
+        )
+    )
+    fresh = []
+    for key, (x, title, body, fields) in pending.items():
+        old = existing.get(key)
+        if old:
+            if (
+                old.digest == hashtext(body)
+                and x.url in known
+                and old.remote == fields["remote"]
+                and old.market == fields["market"]
+            ):
+                results.append("duplicates")
+            else:
+                results.append(ingest(c, s, x))
+        else:
+            fresh.append(
+                dict(
+                    company=s.company,
+                    title=title,
+                    url=x.url,
+                    category=x.category,
+                    fingerprint=key,
+                    status="New",
+                    adjustment=0,
+                    feedback=0,
+                    **fields,
+                )
+            )
+    if not fresh:
+        return results
+    weights = config(c)["weights"]
+    names = [row["name"] for row in rows(c, skills)]
+    learned = (
+        c.scalar(
+            sa.select(sa.func.avg(opps.c.feedback)).where(
+                opps.c.company == s.company, opps.c.feedback != 0
+            )
+        )
+        or 0
+    )
+    proofs, signals_batch, channels, ratings = [], [], [], []
+    ids = dict(
+        c.execute(opps.insert().returning(opps.c.fingerprint, opps.c.id), fresh).all()
+    )
+    for data in fresh:
+        o = SimpleNamespace(**data)
+        oid = ids[o.fingerprint]
+        body = pending[o.fingerprint][2]
+        proofs.append(
+            dict(
+                opportunity=oid,
+                url=o.url,
+                source=s.id,
+                body=body,
+                digest=hashtext(body),
+            )
+        )
+        labels = set(keywords(body))
+        signals_batch.append(dict(opportunity=oid, label=o.category, mode="listing"))
+        signals_batch.extend(
+            dict(opportunity=oid, label=k, mode="keyword") for k in labels
+        )
+        if o.url not in known:
+            channels.append(
+                dict(
+                    company=s.company,
+                    channel=o.url,
+                    url=o.url,
+                    status="Published",
+                    checked=now(),
+                )
+            )
+            known.add(o.url)
+        ratings.append(
+            dict(
+                opportunity=oid,
+                **score(o, match(names, body), labels, True, learned, weights),
+            )
+        )
+        results.append("new")
+    for table, batch in [
+        (evidence, proofs),
+        (signals, signals_batch),
+        (contacts, channels),
+        (scores, ratings),
+    ]:
+        if batch:
+            c.execute(table.insert().values(batch))
+    return results

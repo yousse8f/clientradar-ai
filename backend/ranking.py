@@ -44,18 +44,10 @@ def rank(c, oid):
     body = rows(c, evidence, opportunity=oid)[0]["body"]
     names = match([s["name"] for s in rows(c, skills)], body)
     labels = {s["label"] for s in rows(c, signals, opportunity=oid)}
-    listing = o.category in ("job", "freelance")
     reliable = bool(one(c, contacts, company=o.company, channel=o.url)) or any(
         x["status"] in ("Domain Valid", "Verified")
         for x in rows(c, contacts, company=o.company)
     )
-    values = [
-        min(1, len(names) / 3),
-        1 if listing else 0.5 if o.category == "request" else 0,
-        {"Worldwide signal": 1, "Remote / unknown": 0.4}.get(o.remote, 0),
-        int(bool(labels & {"funding", "launch", "Expansion"})),
-        int(reliable),
-    ]
     learned = (
         c.scalar(
             sa.select(sa.func.avg(opps.c.feedback)).where(
@@ -64,14 +56,31 @@ def rank(c, oid):
         )
         or 0
     )
+    data = score(o, names, labels, reliable, learned, config(c)["weights"])
+    prev = one(c, scores, opportunity=oid)
+    if prev:
+        edit(c, scores, prev.id, **data)
+    else:
+        add(c, scores, opportunity=oid, **data)
+
+
+def score(o, names, labels, reliable, learned, weights):
+    listing = o.category in ("job", "freelance")
+    values = [
+        min(1, len(names) / 3),
+        1 if listing else 0.5 if o.category == "request" else 0,
+        {"Worldwide signal": 1, "Remote / unknown": 0.4}.get(o.remote, 0),
+        int(bool(labels & {"funding", "launch", "Expansion"})),
+        int(reliable),
+    ]
     total, parts = calculate(
-        config(c)["weights"],
+        weights,
         values,
         o.adjustment + o.feedback * 5 + round(float(learned) * 3),
     )
     parts["Matched"] = names
     parts["Reliable"] = reliable
-    data = dict(
+    return dict(
         total=total,
         breakdown=parts,
         priority="High" if total >= 70 else "Medium" if total >= 45 else "Low",
@@ -80,13 +89,27 @@ def rank(c, oid):
         else "Review",
         quality="Listing" if listing else "Secondary",
     )
-    prev = one(c, scores, opportunity=oid)
-    if prev:
-        edit(c, scores, prev.id, **data)
-    else:
-        add(c, scores, opportunity=oid, **data)
 
 
 def rescore(c):
     for o in rows(c, opps):
         rank(c, o["id"])
+
+
+def candidate(o, breakdown):
+    return bool(
+        breakdown["Matched"]
+        and breakdown["Reliable"]
+        and o["category"] in ("job", "freelance")
+        and o["remote"] in ("Worldwide signal", "Remote / unknown")
+        and re.search(
+            r"\b(engineer|developer|devops|architect|sre|programmer|mlops|full.stack|software|automation)\b",
+            o["title"],
+            re.I,
+        )
+        and not re.search(
+            r"\b(sales|marketing|recruiter|account executive|solutions consultant)\b",
+            o["title"],
+            re.I,
+        )
+    )

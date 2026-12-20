@@ -42,5 +42,8 @@ with TestClient(app, base_url="https://localhost", headers={"x-radar": "1"}) as 
     assert result.status_code == 200
     cookie = result.headers["set-cookie"].lower()
     assert all(x in cookie for x in ("secure", "httponly", "samesite=strict"))
-    assert client.get("/api/state").json()["external"] is True
+    assert client.get("/api/state").json()["external"] is (
+        os.getenv("DISCOVERY_ENABLED") == "1"
+    )
+    assert client.get("/api/overview").json()["compact"] is True
 print("TLS PostgreSQL, production startup, secure login and restart passed")

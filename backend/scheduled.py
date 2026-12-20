@@ -4,7 +4,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 
-def once(local):
+def once(local, manual=False):
     from .db import (
         engine,
         sa,
@@ -56,6 +56,8 @@ def once(local):
         )
         if not active and queued:
             jid = queued.id
+        if manual and not active and not jid and one(c, sources, enabled=1):
+            jid = start(c)
         if due:
             if not active and not jid:
                 jid = start(c)
@@ -66,7 +68,9 @@ def once(local):
         deliver(report)
     if jid:
         with engine.connect() as c:
-            status = one(c, jobs, id=jid).status
+            job = one(c, jobs, id=jid)
+            status = job.status
+            print("Counts", job.stats)
         print("Discovery:", status)
         if status == "Partial":
             raise SystemExit("Review source errors in the dashboard and resume")
@@ -76,10 +80,10 @@ def once(local):
 
 if __name__ == "__main__":
     try:
-        from .db import cairo, external
+        from .db import cairo, external, env
 
         if not external:
             raise ValueError()
-        once(datetime.now(cairo))
+        once(datetime.now(cairo), env("GITHUB_EVENT_NAME") == "workflow_dispatch")
     except Exception as exc:
         sys.exit(f"Scheduled run failed ({type(exc).__name__})")

@@ -16,10 +16,14 @@ def params(p):
         raise ValueError("Use a hosted provider")
     prefix = p.upper()
     url = env(prefix + "_URL") or hosts[p]
-    key = env(prefix + "_KEY")
+    key = credential(p)
     if p not in ["ollama", "llama"] and (not key or not url.startswith("https://")):
         raise ValueError("Provider credentials required")
     return url.rstrip("/"), {"Authorization": "Bearer " + key} if key else {}
+
+
+def credential(p):
+    return env(p.upper() + "_KEY") or env(p.upper() + "_API_KEY")
 
 
 def available():
@@ -29,7 +33,7 @@ def available():
         if (
             env("APP_ENV") != "production"
             if p in ("ollama", "llama")
-            else env(p.upper() + "_KEY")
+            else credential(p)
         )
     ]
 
@@ -70,6 +74,8 @@ def infer(p, model, body):
         response_format={"type": "json_object"},
         max_tokens=180,
     )
+    if p == "groq" and model.startswith("openai/gpt-oss-"):
+        payload.update(max_tokens=1200, reasoning_effort="low")
     for attempt in range(3):
         with mutex:
             time.sleep(max(0, last + 3 - time.monotonic()))
@@ -79,7 +85,7 @@ def infer(p, model, body):
                 base + "/chat/completions",
                 json=payload,
                 headers=headers,
-                timeout=45,
+                timeout=15,
                 trust_env=False,
             )
             resp.raise_for_status()
@@ -87,7 +93,15 @@ def infer(p, model, body):
             return extract(obj["choices"][0]["message"]["content"], lines), obj.get(
                 "usage", {}
             ).get("total_tokens")
-        except (ValueError, httpx.HTTPError, KeyError, IndexError):
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if attempt == 2 or (code < 500 and code != 429):
+                raise
+            delay = exc.response.headers.get("retry-after")
+            if delay and (not delay.isdigit() or int(delay) > 10):
+                raise
+            time.sleep(int(delay) if delay else 2**attempt)
+        except (ValueError, httpx.TransportError, KeyError, IndexError):
             if attempt == 2:
                 raise
             time.sleep(2**attempt)

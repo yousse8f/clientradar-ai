@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field, ConfigDict
 from .db import *
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+from starlette.middleware.gzip import GZipMiddleware
+
+app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=3)
 secure = production or env("SECURE_COOKIE") == "1"
 
 if production:

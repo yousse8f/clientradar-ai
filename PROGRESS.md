@@ -42,3 +42,9 @@
 ## Cloud preparation · 2026-12-14
 
 Root image defaults to a single production web process with locked migrations and secure cookies. GitHub Actions runs bounded PostgreSQL-backed discovery independently. Migration 002 adds batch recovery. See DEPLOYMENT.md for credentials and opt-in configuration and TESTING.md for verified local results. Live service acceptance remains open.
+
+## 2026-12-20 · Production repair
+
+- Remote main and SnapDeploy started at 95fdf6e. Auto Deploy on Push enabled for main. Production owner session had Secure, HttpOnly and SameSite Strict. Authenticated state took 922 ms and showed PostgreSQL, zero sources, zero listings and zero providers. Direct and pooled Neon read-only probes verified TLS and migration 002. No schema changes. SnapDeploy logs showed successful startup. GitHub Actions database secret added through the settings UI.
+- Fixed missing Actions process flag, manual dispatch, AI inference probe and history, opt-in analysis, provider throttling, batched board ingestion, duplicate replay, company counts, progress and compressed overview. Local SQLite and PostgreSQL 17 each passed 18 tests. PostgreSQL TLS startup, restart and secure login passed. Ruff, TypeScript, 2 Vitest, build and Edge navigation across 20 views passed. Docker daemon unavailable.
+- Isolated live Greenhouse import saved 1,060 listings in 17.45 seconds, then detected 1,060 duplicates in 3.60 seconds. 52 candidate listings across two companies require manual eligibility review. Overview measured 46 ms and 1,974 compressed bytes versus 209 ms and 144,844 bytes for full state. No model or dataset committed.

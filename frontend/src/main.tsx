@@ -101,10 +101,11 @@ export function App() {
     }
     return res.json();
   }
-  async function load() {
+  async function load(target = i) {
     try {
-      set(await api("state"));
-      if (!kinds.length) types(await api("kinds"));
+      const data = await api(target === 0 ? "overview" : "state");
+      set(data);
+      if (data.kinds) types(data.kinds);
     } catch (e) {
       if (String(e) !== "Error: Sign in") tell(String(e));
     }
@@ -120,7 +121,10 @@ export function App() {
         pick([]);
         page(0);
       } else {
-        await load();
+        if (path === "run") {
+          page(1);
+          await load(1);
+        } else await load();
         tell(t("Saved", "تم الحفظ"));
       }
     } catch (e) {
@@ -136,16 +140,48 @@ export function App() {
     ["Queued", "Running"].includes(x.status),
   );
   useEffect(() => {
-    if (running && !d?.external) {
-      const timer = setInterval(load, 4000);
-      return () => clearInterval(timer);
+    if (!running || d?.external) return;
+    let closed = false;
+    let timer: number;
+    async function poll() {
+      if (!document.hidden) {
+        try {
+          const active = await api("progress");
+          if (closed) return;
+          if (!active.length) {
+            await load();
+            return;
+          }
+          set(
+            (prev: any) =>
+              prev && {
+                ...prev,
+                jobs: [
+                  ...active,
+                  ...prev.jobs.filter(
+                    (job: any) => !["Running", "Queued"].includes(job.status),
+                  ),
+                ],
+              },
+          );
+        } catch (e) {
+          tell(String(e));
+        }
+      }
+      if (!closed) timer = window.setTimeout(poll, 6000);
     }
-  }, [running, d?.external]);
+    timer = window.setTimeout(poll, 6000);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [running, d?.external, i]);
   useEffect(() => {
     document.documentElement.lang = localStorage.lang = ar ? "ar" : "en";
     localStorage.theme = dark ? "dark" : "light";
   }, [ar, dark]);
   function go(n: number) {
+    if (n && d?.compact) void load(n);
     page(n);
     if (mobile()) menu(false);
     search("");
@@ -158,7 +194,8 @@ export function App() {
     select(n);
     go(3);
   }
-  const company = (n: number) => d.companies.find((c: any) => c.id === n);
+  const firms = new Map<number, any>(d?.companies.map((c: any) => [c.id, c]));
+  const company = (n: number) => firms.get(n);
   const scores = new Map<number, any>(
     d?.scores.map((x: any) => [x.opportunity, x]),
   );
@@ -340,12 +377,12 @@ export function App() {
         <>
           <div className="stats">
             {[
-              [t("Qualified today", "مؤهلة اليوم"), r.relevant],
+              [t("Candidate companies today", "شركات مرشحة اليوم"), r.relevant],
               [t("New companies", "شركات جديدة"), r.companies],
               [t("Published channels", "قنوات منشورة"), r.published],
               [
                 t("High priority", "أولوية عالية"),
-                items.filter((o) => o.score.total >= 70).length,
+                d.high ?? items.filter((o) => o.score.total >= 70).length,
               ],
             ].map(([k, v]) => (
               <section key={k}>
@@ -459,7 +496,13 @@ export function App() {
         <section>
           {find}
           {exports("contacts")}
-          {contacts(d.contacts.filter((x: any) => matches(x.channel)))}
+          {contacts(
+            d.contacts.filter((x: any) =>
+              matches(
+                [x.channel, company(x.company)?.name, x.status].join(" "),
+              ),
+            ),
+          )}
         </section>
       );
     if (i === 3)
@@ -532,7 +575,17 @@ export function App() {
                 </p>
                 <p>
                   {t("Suggested approach", "النهج المقترح")} ·{" "}
-                  {o.score.breakdown.Matched[0] || "Review fit"} ·{" "}
+                  {o.score.breakdown.Matched.length
+                    ? t(
+                        "Show a relevant project for ",
+                        "اعرض مشروعًا ذا صلة بـ ",
+                      ) +
+                      o.title +
+                      " (" +
+                      o.score.breakdown.Matched.slice(0, 3).join(", ") +
+                      ")"
+                    : t("Review fit", "راجع التوافق")}{" "}
+                  ·{" "}
                   {t(
                     "Confirm Egypt eligibility through the published channel.",
                     "تحقق من أهلية العمل من مصر عبر القناة المنشورة.",
@@ -746,6 +799,48 @@ export function App() {
     if (i === 16)
       return (
         <>
+          <section>
+            <h2>{t("Public Greenhouse boards", "لوحات Greenhouse العامة")}</h2>
+            <p>
+              {t(
+                "Choose an authorized board to add. Run discovery to import current listings.",
+                "اختر لوحة مصرحًا بها ثم شغّل الاكتشاف لاستيراد الفرص الحالية.",
+              )}
+            </p>
+            {[
+              ["Stripe", "stripe", "stripe.com"],
+              ["Remote", "remotecom", "remote.com"],
+              ["Canonical", "canonical", "canonical.com"],
+            ].map(([name, board, domain]) => (
+              <button
+                key={board}
+                disabled={
+                  busy ||
+                  d.sources.some(
+                    (x: any) => x.kind === "greenhouse" && x.board === board,
+                  )
+                }
+                onClick={() => {
+                  if (
+                    confirm(
+                      t(
+                        "Confirm permission to read this public board",
+                        "تأكيد الإذن بقراءة هذه اللوحة العامة",
+                      ),
+                    )
+                  )
+                    void act("sources", {
+                      kind: "greenhouse",
+                      name,
+                      board,
+                      website: "https://" + domain,
+                    });
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </section>
           <form onSubmit={(e) => act("sources", form(e))}>
             <label>
               {t("Source", "المصدر")}
@@ -806,7 +901,7 @@ export function App() {
             act("settings", {
               ...s,
               ...(i === 17
-                ? f
+                ? { ...f, automatic: !!f.automatic }
                 : {
                     target: +f.target,
                     weights: f.weights.split(",").map(Number),
@@ -838,22 +933,73 @@ export function App() {
               <label>
                 {t("Model", "النموذج")}
                 <input
-                  placeholder="qwen2.5:3b"
+                  placeholder="openai/gpt-oss-20b"
                   name="model"
                   defaultValue={s.model}
                 />
               </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  name="automatic"
+                  defaultChecked={s.automatic}
+                />
+                {t(
+                  "Automatically send up to three candidate listings per run to the selected AI providers",
+                  "إرسال ثلاث فرص مرشحة كحد أقصى لكل تشغيل إلى مزودي الذكاء المختارين",
+                )}
+              </label>
+              <p>
+                {t("Configured providers", "المزودون المهيأون")} ·{" "}
+                {d.providers.join(", ") || t("None", "لا يوجد")}
+              </p>
               <button
                 type="button"
-                onClick={() =>
-                  api("providers")
-                    .then(status)
-                    .catch((e) => tell(String(e)))
-                }
+                disabled={busy}
+                onClick={async (e) => {
+                  const f = Object.fromEntries(
+                    new FormData(e.currentTarget.form!),
+                  );
+                  wait(true);
+                  status(null);
+                  tell("");
+                  try {
+                    status(
+                      await api("providers/test", {
+                        ...s,
+                        ...f,
+                        automatic: !!f.automatic,
+                      }),
+                    );
+                  } catch (err) {
+                    tell(String(err));
+                  } finally {
+                    wait(false);
+                  }
+                }}
               >
-                {t("Check providers", "فحص المزودين")}
+                {t("Test inference", "اختبار الاستدلال")}
               </button>
-              {pretty(health || d.providers)}
+              {health && (
+                <section>
+                  <b>
+                    {health.error
+                      ? t("Test failed", "فشل الاختبار")
+                      : t("Inference succeeded", "نجح الاستدلال")}
+                  </b>
+                  {pretty(health)}
+                </section>
+              )}
+              <h2>{t("Recent AI requests", "طلبات الذكاء الأخيرة")}</h2>
+              {d.ai_history.length
+                ? d.ai_history.map((x: any, index: number) => (
+                    <p key={index}>
+                      {x.created} · {x.provider} / {x.model} · {x.purpose} ·{" "}
+                      {x.error || t("Success", "نجاح")} · {x.tokens ?? "—"}{" "}
+                      {t("tokens", "رمز")} · {x.latency_ms ?? "—"} ms
+                    </p>
+                  ))
+                : empty}
             </>
           ) : (
             <>
@@ -893,7 +1039,18 @@ export function App() {
         {table(
           items.filter(
             (o) =>
-              visible(i, o) && matches(o.title + " " + o.name + " " + o.status),
+              visible(i, o) &&
+              matches(
+                [
+                  o.title,
+                  o.name,
+                  o.status,
+                  o.market,
+                  o.location,
+                  o.remote,
+                  ...o.score.breakdown.Matched,
+                ].join(" "),
+              ),
           ),
         )}
       </section>
@@ -953,7 +1110,7 @@ export function App() {
           {controls}
           {d && (
             <>
-              <button aria-label="Refresh" onClick={load}>
+              <button aria-label="Refresh" onClick={() => void load()}>
                 <RefreshCw size={17} />
               </button>
               <button aria-label="Logout" onClick={() => act("logout")}>
@@ -968,7 +1125,11 @@ export function App() {
               <h1>{titles[i]}</h1>
               {run}
             </div>
-            {content()}
+            {i && d.compact ? (
+              <p>{t("Loading records…", "جارٍ تحميل البيانات…")}</p>
+            ) : (
+              content()
+            )}
           </article>
         ) : d === null ? (
           <article className="max-w-md mx-auto mt-16">

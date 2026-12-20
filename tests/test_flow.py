@@ -63,8 +63,8 @@ def test_flow(monkeypatch):
         dict(
             jobs=[
                 dict(
-                    title="Backend AWS Docker",
-                    location=dict(name="US"),
+                    title="Backend Engineer AWS Docker",
+                    location=dict(name="Remote worldwide"),
                     absolute_url="https://example.org/jobs",
                     content="Remote worldwide",
                 )
@@ -91,10 +91,15 @@ def test_flow(monkeypatch):
         return {"product": [], "requirements": [b]}, 15
 
     monkeypatch.setenv("LLAMA_MODEL", "fixture")
-    monkeypatch.setattr("backend.main.infer", mock)
+    monkeypatch.setattr("backend.analysis.infer", mock)
     assert post("research/1") == post("research/1")
     assert calls == ["ollama", "llama", "ollama"]
     assert state()["today"]["tokens"] == 15
+    assert len(state()["research"]) == 1
+    assert client.get("/api/overview").json()["today"]["relevant"] == 1
+    assert client.get("/api/progress").json() == []
+    assert post("providers/test", **{**cfg, "provider": "llama"})["tokens"] == 15
+    assert post("providers/test", **cfg)["error"] == "ValueError"
     post(
         "crm/1",
         status="Won",
@@ -339,6 +344,9 @@ def test_actions(monkeypatch):
     with engine.connect() as c:
         assert one(c, jobs, id=jid).status == "Complete"
         assert len(rows(c, jobs)) == before + 2
+    once(local + timedelta(days=1), manual=True)
+    with engine.connect() as c:
+        assert len(rows(c, jobs)) == before + 3
 
 
 def test_batch_recovery(monkeypatch):
@@ -388,3 +396,35 @@ def test_broker_probe():
     from celery import Celery
 
     probe(Celery("test", broker="memory://", set_as_current=False))
+
+
+def test_remote_restrictions():
+    from backend.discovery import eligibility
+
+    assert eligibility("Engineer", "US - Remote", "AWS") == "Restricted / check"
+    assert eligibility("Engineer", "US", "Remote worldwide") == "Restricted / check"
+    assert eligibility("Engineer", "", "distributed systems") == "Unknown"
+    assert (
+        eligibility("Engineer", "Home based - Worldwide", "AWS") == "Worldwide signal"
+    )
+
+
+def test_rate_limit(monkeypatch):
+    import httpx
+    from ai_engine import providers
+
+    calls = []
+
+    def send(*args, **kwargs):
+        calls.append(1)
+        return httpx.Response(
+            429,
+            headers={"retry-after": "60"},
+            request=httpx.Request("POST", "https://example.invalid"),
+        )
+
+    monkeypatch.setattr(providers.httpx, "post", send)
+    monkeypatch.setenv("GROQ_KEY", "fixture")
+    with pytest.raises(httpx.HTTPStatusError):
+        providers.infer("groq", "test", "API")
+    assert len(calls) == 1

@@ -16,6 +16,7 @@ class Options(Input):
     target: int = Field(ge=1, le=10000)
     hour: int = Field(ge=-1, le=23)
     email: bool
+    automatic: bool = False
 
 
 class Profile(Input):
@@ -48,8 +49,65 @@ def save_settings(p: Options):
     ):
         raise HTTPException(422, "Configure owner SMTP first")
     with engine.begin() as c:
+        changed = config(c)["weights"] != p.weights
         edit(c, settings, 1, value=p.model_dump())
-        rescore(c)
+        if changed:
+            rescore(c)
+
+
+@api.get("/progress")
+def progress():
+    with engine.connect() as c:
+        return progress_rows(c)
+
+
+def progress_rows(c):
+    return [
+        dict(r)
+        for r in c.execute(
+            sa.select(jobs).where(jobs.c.status.in_(["Queued", "Running"]))
+        ).mappings()
+    ]
+
+
+@api.get("/overview")
+def overview():
+    with engine.connect() as c:
+        top = (
+            sa.select(scores.c.opportunity)
+            .order_by(scores.c.total.desc(), scores.c.opportunity.desc())
+            .limit(8)
+        )
+
+        def select_rows(t, condition):
+            return [
+                dict(row)
+                for row in c.execute(
+                    sa.select(t).where(condition).order_by(t.c.id.desc())
+                ).mappings()
+            ]
+
+        listings = select_rows(opps, opps.c.id.in_(top))
+        ids = [o["id"] for o in listings]
+        return dict(
+            compact=True,
+            external=external,
+            profiles=rows(c, profile),
+            settings=config(c),
+            today=summary(c, "daily", brief=True),
+            sources=rows(c, sources),
+            jobs=progress_rows(c),
+            opportunities=listings,
+            companies=select_rows(
+                companies, companies.c.id.in_([o["company"] for o in listings])
+            ),
+            scores=select_rows(scores, scores.c.opportunity.in_(ids)),
+            high=c.scalar(
+                sa.select(sa.func.count())
+                .select_from(scores)
+                .where(scores.c.total >= 70)
+            ),
+        )
 
 
 @api.get("/state")
@@ -81,6 +139,8 @@ def state():
             external=external,
             queue=bool(env("REDIS_URL")),
             providers=available(),
+            kinds=kinds(),
+            ai_history=history(c),
             verifier=bool(env("VERIFIER_URL") and env("VERIFIER_KEY")),
             audit=[
                 dict(r)
@@ -105,8 +165,8 @@ def forget(id: int):
         rescore(c)
 
 
-from ai_engine.providers import infer, available, params
-from .discovery import hashtext
+from ai_engine.providers import available
+from .analysis import history, investigate, probe
 from .ranking import rescore
 from research_engine.sources import safe, endpoint, gated, boards
 import httpx
@@ -114,66 +174,28 @@ import httpx
 
 @api.get("/providers")
 def health_ai():
-    result = {}
-    for p in available():
-        try:
-            base, h = params(p)
-            result[p] = httpx.get(
-                base + "/models", headers=h, timeout=3, trust_env=False
-            ).is_success
-        except Exception:
-            result[p] = False
-    return result
+    return {"configured": available()}
+
+
+@api.post("/providers/test")
+def test_ai(p: Options):
+    throttle("research", 10)
+    if p.provider == "off" or not p.model:
+        raise HTTPException(409, "Select a provider and model")
+    return probe(p.provider, p.model)
 
 
 @api.post("/research/{oid}")
 def analyze(oid: int):
     throttle("research", 10)
-    with engine.connect() as c:
-        o = one(c, opps, id=oid)
-        if not o:
-            raise HTTPException(404)
-        ev = rows(c, evidence, opportunity=oid)[0]
-        cfg = config(c)
-    if cfg["provider"] == "off" or not cfg["model"]:
+    try:
+        return investigate(oid)
+    except LookupError:
+        raise HTTPException(404)
+    except ValueError:
         raise HTTPException(409, "Configure AI provider and model")
-    for p in dict.fromkeys([cfg["provider"], cfg["fallback"]]):
-        if p == "off":
-            continue
-        model = cfg["model"] if p == cfg["provider"] else env(p.upper() + "_MODEL")
-        if not model:
-            continue
-        key = hashtext(p + ":" + model + ":" + ev["digest"])
-        with engine.connect() as c:
-            cached = one(c, requests, cachekey=key, error=None)
-        try:
-            result, tokens = (
-                (cached.result, 0) if cached else infer(p, model, ev["body"])
-            )
-        except Exception as ex:
-            with engine.begin() as c:
-                add(c, requests, provider=p, model=model, error=type(ex).__name__)
-            continue
-        with engine.begin() as c:
-            add(
-                c,
-                requests,
-                provider=p,
-                model=model,
-                tokens=tokens,
-                cachekey=key,
-                result=result,
-            )
-            add(
-                c,
-                research,
-                company=o.company,
-                evidence=ev["id"],
-                provider=p,
-                result=result,
-            )
-        return result
-    raise HTTPException(502, "Provider unavailable or response rejected")
+    except RuntimeError:
+        raise HTTPException(502, "Provider unavailable or response rejected")
 
 
 class Source(Input):
@@ -305,8 +327,11 @@ def update(id: int, b: Change):
         add(c, activities, opportunity=id, status=b.status, note=b.note, tags=b.tags)
         if b.due:
             add(c, followups, opportunity=id, due=str(b.due), closed=0)
-        for row in rows(c, opps, company=o.company):
-            rank(c, row["id"])
+        if b.feedback != o.feedback:
+            for row in rows(c, opps, company=o.company):
+                rank(c, row["id"])
+        elif b.adjustment != o.adjustment:
+            rank(c, id)
 
 
 @api.post("/close/{id}")
@@ -340,8 +365,46 @@ def export(
             records = [x for x in records if str(x["id"]) in ids.split(",")]
         if kind == "opportunities":
             byid = {s["opportunity"]: s for s in rows(c, scores)}
+            firms = {r["id"]: r for r in rows(c, companies)}
+            channels = {
+                (x["company"], x["channel"]): x["status"] for x in rows(c, contacts)
+            }
+            analyses = {}
+            for r in c.execute(
+                sa.select(
+                    evidence.c.opportunity, research.c.result, research.c.provider
+                )
+                .join(research)
+                .order_by(research.c.id)
+            ):
+                analyses[r.opportunity] = {"provider": r.provider, **r.result}
             for x in records:
-                x["score"] = byid[x["id"]]["total"]
+                sc = byid[x["id"]]
+                co = firms[x["company"]]
+                facts = co["facts"] or {}
+                skills = sc["breakdown"]["Matched"]
+                x.update(
+                    score=sc["total"],
+                    company_name=co["name"],
+                    published_channel=x["url"]
+                    if (co["id"], x["url"]) in channels
+                    else None,
+                    verification=channels.get((co["id"], x["url"])),
+                    website=co["website"],
+                    country=facts.get("addressCountry"),
+                    industry=facts.get("industry"),
+                    description=facts.get("description"),
+                    analysis=analyses.get(x["id"]),
+                    approach=(
+                        "Discuss "
+                        + ", ".join(skills[:3])
+                        + " for "
+                        + x["title"]
+                        + " and confirm eligibility."
+                    )
+                    if skills
+                    else "Review fit first.",
+                )
     buf = io.StringIO()
     if ext == "csv" and records:
         w = csv.writer(buf)

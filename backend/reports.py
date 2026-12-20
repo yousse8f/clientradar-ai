@@ -5,7 +5,7 @@ import json, smtplib, ssl
 from email.message import EmailMessage
 
 
-def summary(c, period):
+def summary(c, period, brief=False):
     local = datetime.now(cairo)
     cutoff = (
         (
@@ -25,40 +25,46 @@ def summary(c, period):
         ]
 
     listings = recent(opps)
-    sc = {x["opportunity"]: x for x in rows(c, scores)}
-    channels = recent(contacts)
-    ai = recent(requests, requests.c.error, requests.c.tokens)
-    runs = recent(jobs)
-    relevant = [
-        o
-        for o in listings
-        if sc[o["id"]]["breakdown"]["Matched"]
-        and sc[o["id"]]["breakdown"]["Reliable"]
-        and o["category"] in ("job", "freelance")
-        and o["remote"] in ("Worldwide signal", "Remote / unknown")
-    ]
+    sc = {
+        x["opportunity"]: x
+        for x in c.execute(
+            sa.select(scores).join(opps).where(opps.c.created >= cutoff)
+        ).mappings()
+    }
+    channels = recent(contacts, contacts.c.status)
+    from .ranking import candidate
+
+    relevant = [o for o in listings if candidate(o, sc[o["id"]]["breakdown"])]
+    unique = len({o["company"] for o in relevant})
     target = config(c)["target"] * {"daily": 1, "weekly": 7, "monthly": 30}[period]
     distribution = Counter(o["market"] for o in listings)
-    goals = one(c, profile, owner=1).markets
-    return dict(
+    base = dict(
         since=cutoff,
-        companies=len(recent(companies)),
-        analyzed=len({x["company"] for x in recent(research)}),
+        companies=len(recent(companies, companies.c.id)),
         new=len(listings),
-        relevant=len(relevant),
+        relevant=unique,
+        matching_listings=len(relevant),
         target=target,
-        completion=round(len(relevant) * 100 / target, 1),
+        completion=round(unique * 100 / target, 1),
         published=sum(
             x["status"] in ("Published", "Domain Valid", "Verified") for x in channels
         ),
         verified=sum(x["status"] == "Verified" for x in channels),
         markets=distribution,
-        allocation=goals,
         demand=dict(
             Counter(
                 n for o in listings for n in sc[o["id"]]["breakdown"]["Matched"]
             ).most_common()
         ),
+    )
+    if brief:
+        return base
+    ai = recent(requests, requests.c.error, requests.c.tokens)
+    runs = recent(jobs)
+    return dict(
+        **base,
+        allocation=one(c, profile, owner=1).markets,
+        analyzed=len({x["company"] for x in recent(research, research.c.company)}),
         top=sorted(
             [
                 dict(title=o["title"], url=o["url"], score=sc[o["id"]]["total"])

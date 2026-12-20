@@ -23,3 +23,8 @@
 ## Cloud release follow-up
 - [x] Production entry point, TLS configuration, queue recovery, opt-in workflow and local tests recorded in TESTING.md.
 - [ ] Verify Docker build and memory, configure SnapDeploy and Neon, verify public authentication and enable authorized Actions discovery. Test Upstash credentials and Celery transport before optional broker adoption.
+
+## Production repair · 2026-12-20
+- [x] Verify public readiness, protected state, owner session flags, live Neon TLS and schema 002, SnapDeploy auto-deploy configuration.
+- [x] Test compact overview, public board batch import, duplicate replay, provider diagnostics, 20 views and TLS restart locally.
+- [ ] Verify hosted inference, deployment, scheduled and dashboard runs and resource consumption in production. See PROGRESS.md.

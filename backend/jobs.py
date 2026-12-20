@@ -1,5 +1,5 @@
 from .db import *
-from .discovery import collect, ingest
+from .discovery import collect, ingest, board_batch
 from .verify import purge
 from celery import Celery
 from types import SimpleNamespace
@@ -83,8 +83,13 @@ def run(id):
                     if one(c, jobs, id=id).status != "Running":
                         return
                     pending = dict(stats)
-                    for x in items[offset : offset + 20]:
-                        name = ingest(c, s, x)
+                    chunk = items[offset : offset + 20]
+                    outcomes = (
+                        board_batch(c, s, chunk)
+                        if s.kind in ("greenhouse", "lever", "ashby") and s.company
+                        else [ingest(c, s, x) for x in chunk]
+                    )
+                    for name in outcomes:
                         pending[name] = pending.get(name, 0) + 1
                     next_cursor = {"offset": offset + 20, "signature": signature}
                     edit(c, jobs, id, stats=pending, cursor=next_cursor, updated=now())
@@ -110,11 +115,20 @@ def run(id):
                 stats=stats,
                 updated=now(),
             )
+    from .analysis import analyze_new
+
+    with engine.connect() as c:
+        if one(c, jobs, id=id).status != "Running":
+            return
+    if stats.get("new") or stats.get("duplicates"):
+        stats.update(analyze_new())
     with engine.begin() as c:
         c.execute(
             jobs.update()
             .where(jobs.c.id == id, jobs.c.status == "Running")
-            .values(status="Partial" if errors else "Complete", updated=now())
+            .values(
+                stats=stats, status="Partial" if errors else "Complete", updated=now()
+            )
         )
 
 

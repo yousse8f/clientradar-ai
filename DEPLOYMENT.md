@@ -60,3 +60,5 @@ Check row counts and owner login on the isolated restore. During a maintenance w
 ## Optional services
 
 Set OWNER_EMAIL, SMTP_HOST, SMTP_PORT, SMTP_USER and SMTP_PASSWORD for implicit TLS delivery. Enable only after testing the owner mailbox. VERIFIER_URL and VERIFIER_KEY enable manual mailbox checks against an authorized HTTPS adapter. It must accept a bearer-authenticated JSON POST with email and return the identical email plus boolean mailbox_verified. Only an affirmative response earns Verified. Protect third-party credentials and review data transfer terms.
+
+Manual workflow dispatch starts a run outside the schedule window when a source is enabled and no other job is active. For unattended analysis set GROQ_KEY in both services and enable automatic analysis in AI Control Center. The Actions job sets DISCOVERY_ENABLED internally. Leave it unset on SnapDeploy for immediate dashboard execution.
