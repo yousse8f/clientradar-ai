@@ -82,6 +82,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 [(x["board"], x["error"]) for x in rows(c, sources) if x["error"]],
             )
             byid = {x["opportunity"]: x for x in rows(c, scores)}
+            for item in rows(c, opps):
+                if item["url"].endswith("/6076909"):
+                    rating = byid[item["id"]]
+                    assert "Python" in rating["breakdown"]["Preferred"]
+                    print("Kernel regression", rating["total"], rating["breakdown"])
+                    assert (
+                        rating["total"] <= 20 and "C" in rating["breakdown"]["Missing"]
+                    )
             for co in rows(c, companies):
                 matches = [
                     o

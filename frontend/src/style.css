@@ -262,3 +262,37 @@ progress {
     padding: 7px;
   }
 }
+
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 26%) minmax(0, 1fr);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.facts dt {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  margin: 16px 0;
+}
+.fields input,
+.fields textarea {
+  width: 100%;
+  min-width: 0;
+}
+.facts dd {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .facts > div {
+    display: block;
+  }
+  .fields {
+    grid-template-columns: 1fr;
+  }
+}

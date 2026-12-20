@@ -8,7 +8,7 @@ providers = Literal["off", "ollama", "llama", "gemini", "groq", "openai"]
 
 
 class Options(Input):
-    weights: list[int] = Field(min_length=5, max_length=5)
+    weights: list[int] = Field(min_length=7, max_length=7)
     provider: providers
     fallback: providers
     model: str = Field(pattern=r"^[\w.:/-]{0,120}$")
@@ -92,7 +92,7 @@ def overview():
         return dict(
             compact=True,
             external=external,
-            profiles=rows(c, profile),
+            profiles=[{"markets":one(c,profile,owner=1).markets}],
             settings=config(c),
             today=summary(c, "daily", brief=True),
             sources=rows(c, sources),
@@ -327,10 +327,7 @@ def update(id: int, b: Change):
         add(c, activities, opportunity=id, status=b.status, note=b.note, tags=b.tags)
         if b.due:
             add(c, followups, opportunity=id, due=str(b.due), closed=0)
-        if b.feedback != o.feedback:
-            for row in rows(c, opps, company=o.company):
-                rank(c, row["id"])
-        elif b.adjustment != o.adjustment:
+        if b.feedback != o.feedback or b.adjustment != o.adjustment:
             rank(c, id)
 
 
@@ -472,6 +469,8 @@ def verify(id: int):
             rank(c, o["id"])
     return state
 
+
+from . import professional  # register owner-only document routes
 
 app.include_router(api)
 app.mount("/", StaticFiles(directory="frontend/dist", html=True, check_dir=False))

@@ -59,7 +59,7 @@ async def guard(r: Request, call_next):
     if r.method != "GET" and (
         r.headers.get("x-radar") != "1"
         or not r.headers.get("content-length", "").isdigit()
-        or int(r.headers["content-length"]) > 64000
+        or int(r.headers["content-length"]) > {"/api/cv": 3000000, "/api/details": 320000}.get(r.url.path, 64000)
     ):
         from fastapi.responses import Response
 

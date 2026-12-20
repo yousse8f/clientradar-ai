@@ -87,7 +87,7 @@ users = table("users", "name password", "name")
 sessions = table("sessions", "owner:@users digest csrf expires:i", "digest")
 profile = table(
     "profiles",
-    "owner:@users experience portfolio projects availability markets:j",
+    "owner:@users experience portfolio projects availability markets:j details:j",
     "owner",
 )
 skills = table("skills", "owner:@users name", "owner name")

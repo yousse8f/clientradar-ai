@@ -45,7 +45,9 @@ def summary(c, period, brief=False):
         relevant=unique,
         matching_listings=len(relevant),
         target=target,
-        completion=round(unique * 100 / target, 1),
+        rejected=sum(x["breakdown"].get("Decision") == "Rejected" for x in sc.values()),
+        unverified=sum(x["breakdown"].get("Decision") == "Review" for x in sc.values()),
+        completion=round(len(relevant) * 100 / target, 1),
         published=sum(
             x["status"] in ("Published", "Domain Valid", "Verified") for x in channels
         ),

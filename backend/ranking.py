@@ -1,62 +1,240 @@
 from .db import *
 import re
 
-aliases = {
-    "backend engineering": "backend|back-end",
-    "full stack development": "full.stack",
-    "rest apis": "restful|rest api",
-    "database engineering": "database|sql",
-    "mobile development": "mobile",
-    "cloud infrastructure": "cloud|azure|gcp",
-    "api integration": "api|integration",
-    "saas development": "saas",
-    "mvp development": "mvp",
-    "ai integration": "llm|machine learning|ai",
-    "workflow automation": "automation",
-    "postgresql": "postgresql|postgres",
+
+WEIGHTS = [30, 25, 15, 10, 10, 5, 5]
+DIMENSIONS = [
+    "Technical",
+    "Projects",
+    "Geography",
+    "Seniority",
+    "Employment",
+    "Languages",
+    "Industry",
+]
+TERMS = {
+    "Backend Engineering": r"back[ -]?end",
+    "Full Stack Development": r"full[ -]?stack",
+    "REST APIs": r"rest(?:ful)? apis?",
+    "PostgreSQL": r"postgres(?:ql)?",
+    "C": r"c(?![+#])(?= programming| language| development| developer| engineer| skills|,|/|$)",
+    "Device drivers": r"device drivers?|bsps?|board support packages?",
+    "Kernel fundamentals": r"kernel(?:s)? (?:fundamentals|development|engineering|engineer|internals)|operating system kernels?",
+    "Low-level systems": r"rtos|bare[ -]metal|embedded systems?|low[ -]level (?:system|software)|firmware",
+    "Kubernetes": r"kubernetes|k8s",
+    "React": r"react(?:\.js|js)?",
+    "Node.js": r"node\.?js",
+}
+for name in "Python|Java|JavaScript|TypeScript|Docker|AWS|Azure|FastAPI|Django|Flask|Git|Rust|Redis|Terraform|Android|iOS|Flutter|Swift|Kotlin|C++|C#|DevOps|Golang|SQL|MySQL|GraphQL|Ruby|Rails|PHP|Laravel|Angular|Vue|PyTorch|TensorFlow".split(
+    "|"
+):
+    TERMS[name] = re.escape(name)
+PATTERNS = {
+    k: re.compile(r"(?<!\w)(?:" + v + r")(?!\w)", re.I) for k, v in TERMS.items()
 }
 
 
-def match(names, text):
-    return [
-        n
-        for n in names
-        if re.search(
-            r"\b(?:" + aliases.get(n.lower(), re.escape(n)) + r")\b", text, re.I
-        )
-    ]
+def detect(text):
+    return {k for k, v in PATTERNS.items() if v.search(text)}
 
 
-def calculate(weights, values, adjustment):
-    parts = dict(
-        zip(
-            ["Skills", "Need", "Remote", "Growth", "Contact"],
-            [round(w * v, 1) for w, v in zip(weights, values)],
+def capabilities(text):
+    return detect(text) | {
+        k
+        for k in TERMS
+        if k.casefold() in {x.strip().casefold() for x in text.split(",")}
+    }
+
+
+def context(c):
+    p = one(c, profile, owner=1)
+    info = p.details or {}
+    cv = next((v for v in info.get("versions", []) if v["active"]), {})
+    claims = capabilities(
+        ", ".join(
+            [x["name"] for x in rows(c, skills)]
+            + [cv.get("skills", "")]
+            + [
+                info.get(k, "")
+                for k in (
+                    "languagesCode",
+                    "frameworks",
+                    "databases",
+                    "cloud",
+                    "ai",
+                    "mobile",
+                    "backend",
+                    "frontend",
+                    "devops",
+                    "apis",
+                    "automation",
+                    "specialization",
+                )
+            ]
         )
     )
-    parts["Adjustment"] = adjustment
-    total = max(0, min(100, round(sum(parts.values()))))
-    return total, parts
+    proof = {
+        x["name"]: capabilities(x["technologies"])
+        for x in info.get("work", [])
+        if x["responsibilities"].strip() and x["evidence"].strip()
+    }
+    return info, claims, proof
+
+
+def evaluate(o, body, ctx, weights, reliable):
+    info, claims, proof = ctx
+    supported = set().union(*proof.values())
+    known = claims | supported
+    title = o.title
+    reject = bool(
+        re.search(
+            r"\b(sales|marketing|recruit\w*|accountant|accounting|account executive|legal|counsel|hr|human resources|product manager|project manager|business development)\b",
+            title,
+            re.I,
+        )
+    )
+    engineering = bool(
+        re.search(
+            r"\b(engineer\w*|developer|devops|architect|sre|programmer|mlops|full.stack|software|automation|data scientist)\b",
+            title,
+            re.I,
+        )
+    )
+    specialist = bool(
+        re.search(
+            r"\b(kernel|firmware|embedded|silicon enablement|device driver)\b",
+            title,
+            re.I,
+        )
+    )
+    preferred = set()
+    required = detect(title)
+    section = re.split(
+        r"\b(?:what we are looking for in you|minimum qualifications|what you bring|required skills|must.have skills)\b",
+        body,
+        flags=re.I,
+    )[-1]
+    core, *extras = re.split(
+        r"\b(?:extra points|preferred qualifications|nice[ -]to[ -]have|what we offer|about the company)\b",
+        section,
+        flags=re.I,
+        maxsplit=1,
+    )
+    if extras and not re.match(
+        r"\s*(?:what we offer|about the company)", section[len(core) :], re.I
+    ):
+        preferred.update(detect(extras[0]))
+    for sentence in re.split(r"[\n;]|(?<=\.)\s+", core):
+        if re.search(
+            r"preferred|nice[ -]to[ -]have|a plus|an advantage|bonus", sentence, re.I
+        ):
+            preferred.update(detect(sentence))
+        else:
+            required.update(detect(sentence))
+    if specialist:
+        required.add("Low-level systems")
+        if {"Kernel fundamentals", "Device drivers"} <= known:
+            known = known | {"Low-level systems"}
+    preferred -= required
+    matched = required & known
+    missing = required - known
+    projects = [name for name, tech in proof.items() if tech & required]
+    denom = max(1, len(required))
+    worldwide = o.remote == "Worldwide signal"
+    remote = worldwide and info.get("remote") == "yes"
+    experience = re.search(
+        r"\b(\d{1,2})\+? years? (?:of )?(?:professional )?experience", body, re.I
+    )
+    years = info.get("years")
+    if (
+        experience
+        and years is not None
+        and years < int(experience[1])
+        and re.search(
+            r"(?:minimum|at least|required) (?:of )?" + re.escape(experience[0]),
+            body,
+            re.I,
+        )
+    ):
+        reject = True
+    kind = (
+        "freelance"
+        if o.category == "freelance"
+        else "contract"
+        if re.search(r"\b(contract|contractor|part.time|temporary)\b", title, re.I)
+        else "employment"
+        if o.category == "job"
+        else o.category
+    )
+    languages = {
+        x
+        for x in ("English", "French", "German", "Spanish", "Arabic")
+        if re.search(r"\b" + x + r"\b", body, re.I)
+    }
+    lang = all(x.lower() in info.get("languages", "").lower() for x in languages)
+    ratios = [
+        len(matched) / denom,
+        len(required & supported) / denom,
+        int(remote),
+        int(bool(experience and years is not None and years >= int(experience[1]))),
+        int(kind in [k.strip() for k in info.get("employment", "").lower().split(",")]),
+        int(bool(languages and lang)),
+        int(
+            any(
+                len(x.strip()) > 2 and x.strip().lower() in body.lower()
+                for x in info.get("industries", "").split(",")
+            )
+        ),
+    ]
+    parts = {
+        k: round(v * w, 1)
+        for k, v, w in zip(
+            DIMENSIONS, ratios, weights if len(weights) == 7 else WEIGHTS
+        )
+    }
+    total = round(sum(parts.values()))
+    if reject:
+        total = 0
+    elif not matched or (specialist and "Low-level systems" in missing):
+        total = min(total, 20)
+    elif missing or not remote or not lang or not projects or not engineering:
+        total = min(total, 59)
+    qualified = bool(
+        total >= 70
+        and reliable
+        and kind in ("employment", "contract", "freelance")
+        and engineering
+    )
+    parts.update(
+        Preference=o.adjustment + o.feedback * 5,
+        Matched=sorted(matched),
+        Missing=sorted(missing),
+        Preferred=sorted(preferred),
+        Supporting=projects,
+        Reliable=reliable,
+        Category=kind,
+        Decision="Rejected" if reject else "Qualified" if qualified else "Review",
+        Version=2,
+    )
+    return dict(
+        total=total,
+        breakdown=parts,
+        priority="High" if qualified else "Medium" if total >= 45 else "Low",
+        confidence="Medium" if projects and not missing else "Review",
+        quality="Listing" if o.category in ("job", "freelance") else "Secondary",
+    )
 
 
 def rank(c, oid):
     o = one(c, opps, id=oid)
     body = rows(c, evidence, opportunity=oid)[0]["body"]
-    names = match([s["name"] for s in rows(c, skills)], body)
-    labels = {s["label"] for s in rows(c, signals, opportunity=oid)}
-    reliable = bool(one(c, contacts, company=o.company, channel=o.url)) or any(
-        x["status"] in ("Domain Valid", "Verified")
-        for x in rows(c, contacts, company=o.company)
+    data = evaluate(
+        o,
+        body,
+        context(c),
+        config(c)["weights"],
+        bool(one(c, contacts, company=o.company, channel=o.url)),
     )
-    learned = (
-        c.scalar(
-            sa.select(sa.func.avg(opps.c.feedback)).where(
-                opps.c.company == o.company, opps.c.id != oid, opps.c.feedback != 0
-            )
-        )
-        or 0
-    )
-    data = score(o, names, labels, reliable, learned, config(c)["weights"])
     prev = one(c, scores, opportunity=oid)
     if prev:
         edit(c, scores, prev.id, **data)
@@ -64,52 +242,29 @@ def rank(c, oid):
         add(c, scores, opportunity=oid, **data)
 
 
-def score(o, names, labels, reliable, learned, weights):
-    listing = o.category in ("job", "freelance")
-    values = [
-        min(1, len(names) / 3),
-        1 if listing else 0.5 if o.category == "request" else 0,
-        {"Worldwide signal": 1, "Remote / unknown": 0.4}.get(o.remote, 0),
-        int(bool(labels & {"funding", "launch", "Expansion"})),
-        int(reliable),
-    ]
-    total, parts = calculate(
-        weights,
-        values,
-        o.adjustment + o.feedback * 5 + round(float(learned) * 3),
-    )
-    parts["Matched"] = names
-    parts["Reliable"] = reliable
-    return dict(
-        total=total,
-        breakdown=parts,
-        priority="High" if total >= 70 else "Medium" if total >= 45 else "Low",
-        confidence="Medium"
-        if listing and names and o.remote == "Worldwide signal"
-        else "Review",
-        quality="Listing" if listing else "Secondary",
-    )
-
-
 def rescore(c):
-    for o in rows(c, opps):
-        rank(c, o["id"])
+    ctx = context(c)
+    weights = config(c)["weights"]
+    latest = sa.select(sa.func.max(evidence.c.id)).group_by(evidence.c.opportunity)
+    published = set(c.execute(sa.select(contacts.c.company, contacts.c.channel)).all())
+    query = (
+        sa.select(opps, evidence.c.body).join(evidence).where(evidence.c.id.in_(latest))
+    )
+    updates = [
+        dict(
+            oid=o.id,
+            **evaluate(o, o.body, ctx, weights, (o.company, o.url) in published),
+        )
+        for o in c.execute(query)
+    ]
+    if updates:
+        c.execute(
+            scores.update()
+            .where(scores.c.opportunity == sa.bindparam("oid"))
+            .values({k: sa.bindparam(k) for k in updates[0] if k != "oid"}),
+            updates,
+        )
 
 
 def candidate(o, breakdown):
-    return bool(
-        breakdown["Matched"]
-        and breakdown["Reliable"]
-        and o["category"] in ("job", "freelance")
-        and o["remote"] in ("Worldwide signal", "Remote / unknown")
-        and re.search(
-            r"\b(engineer|developer|devops|architect|sre|programmer|mlops|full.stack|software|automation)\b",
-            o["title"],
-            re.I,
-        )
-        and not re.search(
-            r"\b(sales|marketing|recruiter|account executive|solutions consultant)\b",
-            o["title"],
-            re.I,
-        )
-    )
+    return breakdown.get("Decision") == "Qualified"

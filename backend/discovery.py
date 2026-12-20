@@ -192,7 +192,7 @@ def listing_data(company, x):
 def board_batch(c, s, items):
     """Batch new board rows. Changed evidence uses the normal update path."""
     from types import SimpleNamespace
-    from .ranking import score, match
+    from .ranking import evaluate, context
 
     pending = {}
     results = []
@@ -256,15 +256,7 @@ def board_batch(c, s, items):
     if not fresh:
         return results
     weights = config(c)["weights"]
-    names = [row["name"] for row in rows(c, skills)]
-    learned = (
-        c.scalar(
-            sa.select(sa.func.avg(opps.c.feedback)).where(
-                opps.c.company == s.company, opps.c.feedback != 0
-            )
-        )
-        or 0
-    )
+    ctx = context(c)
     proofs, signals_batch, channels, ratings = [], [], [], []
     ids = dict(
         c.execute(opps.insert().returning(opps.c.fingerprint, opps.c.id), fresh).all()
@@ -301,7 +293,7 @@ def board_batch(c, s, items):
         ratings.append(
             dict(
                 opportunity=oid,
-                **score(o, match(names, body), labels, True, learned, weights),
+                **evaluate(o, body, ctx, weights, True),
             )
         )
         results.append("new")

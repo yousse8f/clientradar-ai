@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { Score } from "./Score";
 import { pages, arabic, statuses, visible, translations } from "./model";
+import { Professional } from "./Professional";
 import "./style.css";
 const icons = [
   LayoutDashboard,
@@ -54,7 +55,24 @@ const icons = [
   Activity,
   Settings,
 ];
-const pretty = (v: any) => <pre>{JSON.stringify(v, null, 2)}</pre>;
+function pretty(v: any): React.ReactNode {
+  if (v == null || v === "") return "—";
+  if (typeof v !== "object") return String(v);
+  if (Array.isArray(v))
+    return v.length ? v.map((x, n) => <div key={n}>{pretty(x)}</div>) : "—";
+  return (
+    <dl className="facts">
+      {Object.entries(v)
+        .filter(([k]) => !["id", "cachekey", "Version"].includes(k))
+        .map(([k, x]) => (
+          <div key={k}>
+            <dt>{k.replaceAll("_", " ")}</dt>
+            <dd>{pretty(x)}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
 const opts = (a: string[]) => a.map((x) => <option key={x}>{x}</option>);
 const list = (a: any[], render: (x: any) => any) =>
   a.map((x) => (
@@ -93,8 +111,14 @@ export function App() {
   async function api(path: string, body?: any) {
     const res = await fetch("/api/" + path, {
       method: path.startsWith("contact/") ? "DELETE" : body ? "POST" : "GET",
-      headers: { "Content-Type": "application/json", "X-Radar": "1" },
-      body: JSON.stringify(body),
+      headers: {
+        "Content-Type":
+          body instanceof File
+            ? "application/octet-stream"
+            : "application/json",
+        "X-Radar": "1",
+      },
+      body: body instanceof File ? body : JSON.stringify(body),
     });
     if (res.status === 401) set(null);
     if (!res.ok) {
@@ -129,7 +153,11 @@ export function App() {
           page(1);
           await load(1);
         } else await load();
-        tell(t("Saved", "تم الحفظ"));
+        tell(
+          path.startsWith("run")
+            ? t("Discovery requested", "تم طلب البحث")
+            : t("Saved", "تم الحفظ"),
+        );
       }
     } catch (e) {
       tell(String(e));
@@ -187,6 +215,9 @@ export function App() {
   function go(n: number) {
     if (n && d?.compact) void load(n);
     skip(0);
+    decide("");
+    category("");
+    order("score");
     filterStage("");
     filterRegion("");
     page(n);
@@ -195,6 +226,9 @@ export function App() {
     tell("");
     show([]);
   }
+  const [decision, decide] = useState(""),
+    [type, category] = useState(""),
+    [sort, order] = useState("score");
   const [focus, focusOn] = useState(0);
   function detail(n: number, oid = 0) {
     focusOn(oid);
@@ -215,7 +249,13 @@ export function App() {
       }))
       .sort(
         (a: any, b: any) =>
-          b.score.total - a.score.total ||
+          (sort === "title"
+            ? a.title.localeCompare(b.title)
+            : sort === "recent"
+              ? b.id - a.id
+              : b.score.total - a.score.total) ||
+          (b.score.breakdown.Preference ?? 0) -
+            (a.score.breakdown.Preference ?? 0) ||
           (d.profiles[0].markets[b.market] ?? 0) -
             (d.profiles[0].markets[a.market] ?? 0),
       ) || [];
@@ -342,7 +382,8 @@ export function App() {
                 <td>{tr(o.remote)}</td>
                 <td>{tr(o.status)}</td>
                 <td>
-                  <Score total={o.score.total} />
+                  <Score total={o.score.total} />{" "}
+                  <small>{tr(o.score.breakdown.Decision)}</small>
                 </td>
               </tr>
             ))}
@@ -416,6 +457,65 @@ export function App() {
       }}
     />
   );
+  const refine = (o: any) =>
+    (!decision || o.score.breakdown.Decision === decision) &&
+    (!type || o.score.breakdown.Category === type);
+  const filters = (
+    <div className="row">
+      <select
+        aria-label={t("Match status", "حالة المطابقة")}
+        value={decision}
+        onChange={(e) => {
+          decide(e.target.value);
+          skip(0);
+          focusOn(0);
+        }}
+      >
+        <option value="">{t("All evaluations", "جميع التقييمات")}</option>
+        {["Qualified", "Review", "Rejected"].map((x) => (
+          <option key={x} value={x}>
+            {tr(x)}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label={t("Type", "النوع")}
+        value={type}
+        onChange={(e) => {
+          category(e.target.value);
+          skip(0);
+          focusOn(0);
+        }}
+      >
+        <option value="">{t("All types", "جميع الأنواع")}</option>
+        {[
+          "employment",
+          "freelance",
+          "contract",
+          "request",
+          "funding",
+          "launch",
+          "directory",
+        ].map((x) => (
+          <option key={x} value={x}>
+            {tr(x)}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label={t("Sort", "ترتيب")}
+        value={sort}
+        onChange={(e) => {
+          order(e.target.value);
+          skip(0);
+        }}
+      >
+        <option value="score">{t("Best match", "الأفضل")}</option>
+        <option value="recent">{t("Recently added", "الأحدث")}</option>
+        <option value="title">{t("Title", "العنوان")}</option>
+      </select>
+    </div>
+  );
   const heading = t("Lead pipeline", "الفرص");
   const controls = (
     <>
@@ -448,11 +548,12 @@ export function App() {
           <section>
             <div className="row justify-between">
               <b>
-                {t("Daily target", "الهدف اليومي")} · {r.relevant} / {s.target}
+                {t("Daily target", "الهدف اليومي")} · {r.matching_listings} /{" "}
+                {s.target}
               </b>
               <small>Africa/Cairo</small>
             </div>
-            <progress value={r.relevant} max={s.target} />
+            <progress value={r.matching_listings} max={s.target} />
           </section>
           <div className="grid md:grid-cols-2 gap-4">
             {[r.markets, r.demand].map((obj, n) => (
@@ -575,25 +676,26 @@ export function App() {
                 )}
               </p>
             )}
-            {find}
-            <div className="row">
-              <label>
-                {t("Opportunity", "الفرصة")}
-                <select
-                  value={focus}
-                  onChange={(e) => focusOn(+e.target.value)}
-                >
-                  <option value={0}>{t("All matches", "كل النتائج")}</option>
-                  {items
-                    .filter((x) => x.company === id && matches(x.title))
-                    .map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </div>
+            {focus ? (
+              <button
+                onClick={() => {
+                  focusOn(0);
+                  skip(0);
+                }}
+              >
+                {t("All opportunities", "كل الفرص")}
+              </button>
+            ) : (
+              <>
+                {find}
+                {filters}
+                {table(
+                  items.filter(
+                    (x) => x.company === id && refine(x) && matches(x.title),
+                  ),
+                )}
+              </>
+            )}
             {contacts(
               d.contacts.filter(
                 (x: any) =>
@@ -606,12 +708,9 @@ export function App() {
           </section>
           {items
             .filter(
-              (x) =>
-                x.company === id &&
-                (!focus || x.id === focus) &&
-                matches(x.title),
+              (x) => x.company === id && x.id === focus && matches(x.title),
             )
-            .slice(0, 10)
+
             .map((o) => (
               <section key={o.id}>
                 <a href={o.url}>{o.title} ↗</a>
@@ -636,7 +735,7 @@ export function App() {
                 </p>
                 <p>
                   {t("Suggested approach", "النهج المقترح")} ·{" "}
-                  {o.score.breakdown.Matched.length
+                  {o.score.breakdown.Decision === "Qualified"
                     ? t(
                         "Show a relevant project for ",
                         "اعرض مشروعًا ذا صلة بـ ",
@@ -758,59 +857,69 @@ export function App() {
       );
     if (i === 11 || i === 12)
       return (
-        <form
-          onSubmit={(e) => {
-            const f = form(e);
-            try {
-              act("profile", {
-                ...f,
-                skills: f.skills.split(","),
-                markets: JSON.parse(f.markets),
-              });
-            } catch {
-              tell("Invalid JSON");
-            }
-          }}
-        >
-          {[
-            "experience",
-            "portfolio",
-            "projects",
-            "availability",
-            "skills",
-            "markets",
-          ].map((k, n) => (
-            <label
-              key={k}
-              style={{ display: (i === 12) !== (n === 1) ? "none" : "grid" }}
-            >
-              {ar
-                ? [
-                    "الخبرة",
-                    "الأعمال",
-                    "المشاريع المفضلة",
-                    "التفرغ",
-                    "المهارات",
-                    "الأسواق",
-                  ][n]
-                : k}
-              <textarea
-                name={k}
-                defaultValue={
-                  n === 4
-                    ? d.skills
-                        .map((x: any) => x.name)
-                        .reverse()
-                        .join(", ")
-                    : n === 5
-                      ? JSON.stringify(p.markets)
-                      : p[k] || ""
-                }
-              />
-            </label>
-          ))}
-          <button>{save}</button>
-        </form>
+        <>
+          <Professional
+            key={i}
+            ar={ar}
+            portfolio={i === 12}
+            initial={p.details}
+            api={api}
+            reload={load}
+          />
+          <form
+            onSubmit={(e) => {
+              const f = form(e);
+              try {
+                act("profile", {
+                  ...f,
+                  skills: f.skills.split(","),
+                  markets: JSON.parse(f.markets),
+                });
+              } catch {
+                tell("Invalid JSON");
+              }
+            }}
+          >
+            {[
+              "experience",
+              "portfolio",
+              "projects",
+              "availability",
+              "skills",
+              "markets",
+            ].map((k, n) => (
+              <label
+                key={k}
+                style={{ display: (i === 12) !== (n === 1) ? "none" : "grid" }}
+              >
+                {ar
+                  ? [
+                      "الخبرة",
+                      "الأعمال",
+                      "المشاريع المفضلة",
+                      "التفرغ",
+                      "المهارات",
+                      "الأسواق",
+                    ][n]
+                  : k}
+                <textarea
+                  name={k}
+                  defaultValue={
+                    n === 4
+                      ? d.skills
+                          .map((x: any) => x.name)
+                          .reverse()
+                          .join(", ")
+                      : n === 5
+                        ? JSON.stringify(p.markets)
+                        : p[k] || ""
+                  }
+                />
+              </label>
+            ))}
+            <button>{save}</button>
+          </form>
+        </>
       );
     if (i === 14)
       return (
@@ -1076,13 +1185,13 @@ export function App() {
                   {ar
                     ? [
                         "الهدف",
-                        "الأوزان",
+                        "الأوزان · التقنية، المشاريع، الموقع، الخبرة، التوظيف، اللغة، المجال",
                         "مدة الاحتفاظ بالأيام",
                         "ساعة القاهرة، -1 للتعطيل",
                       ][n]
                     : [
                         "Daily target",
-                        "Weights · skills, need, remote, growth, contact",
+                        "Weights · technical, projects, geography, seniority, employment, language, industry",
                         "Contact retention (days)",
                         "Discovery hour Cairo (-1 disabled)",
                       ][n]}
@@ -1128,11 +1237,13 @@ export function App() {
             <option value="">{t("All markets", "كل الأسواق")}</option>
             {opts([...new Set<string>(items.map((x) => x.market))].sort())}
           </select>
+          {filters}
           {exports("opportunities")}
         </div>
         {table(
           items.filter(
             (o) =>
+              refine(o) &&
               (!region || o.market === region) &&
               (!stage || o.status === stage) &&
               visible(i, o) &&

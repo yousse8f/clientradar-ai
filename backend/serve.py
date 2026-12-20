@@ -24,6 +24,16 @@ def prepare():
                 if len(password.strip()) < (20 if production else 14):
                     raise ValueError("Check INITIAL_PASSWORD")
                 initialize(c, password)
+            from .db import settings, config, edit
+            from .ranking import rescore, WEIGHTS
+
+            cfg = config(c)
+            if len(cfg["weights"]) == 5:
+                from .db import add, audit
+
+                add(c, audit, action="Previous weights " + str(cfg["weights"]))
+                edit(c, settings, 1, value={**cfg, "weights": WEIGHTS})
+                rescore(c)
     finally:
         db.dispose()
     os.environ.pop("INITIAL_PASSWORD", None)
@@ -33,12 +43,29 @@ def prepare_with_retry():
     from sqlalchemy.exc import OperationalError
 
     reasons = (
-        "password authentication failed", "channel binding", "certificate verify failed",
-        "root certificate", "permission denied", "connection refused", "timeout",
-        "timed out", "could not translate", "name resolution", "resolve host",
-        "network is unreachable", "connection is insecure", "endpoint is disabled",
-        "could not receive", "closed the connection", "ssl error", "ssl connection",
-        "no pg_hba.conf", "does not exist", "quota", "connection reset", "sni",
+        "password authentication failed",
+        "channel binding",
+        "certificate verify failed",
+        "root certificate",
+        "permission denied",
+        "connection refused",
+        "timeout",
+        "timed out",
+        "could not translate",
+        "name resolution",
+        "resolve host",
+        "network is unreachable",
+        "connection is insecure",
+        "endpoint is disabled",
+        "could not receive",
+        "closed the connection",
+        "ssl error",
+        "ssl connection",
+        "no pg_hba.conf",
+        "does not exist",
+        "quota",
+        "connection reset",
+        "sni",
     )
     for attempt in range(3):
         try:

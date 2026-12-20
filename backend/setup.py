@@ -31,7 +31,7 @@ def initialize(c, pw):
             c,
             settings,
             value=dict(
-                weights=[30, 30, 20, 10, 10],
+                weights=[30, 25, 15, 10, 10, 5, 5],
                 provider="off",
                 model="",
                 fallback="off",
