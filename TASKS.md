@@ -27,4 +27,5 @@
 ## Production repair · 2026-12-20
 - [x] Verify public readiness, protected state, owner session flags, live Neon TLS and schema 002, SnapDeploy auto-deploy configuration.
 - [x] Test compact overview, public board batch import, duplicate replay, provider diagnostics, 20 views and TLS restart locally.
-- [ ] Verify hosted inference, deployment, scheduled and dashboard runs and resource consumption in production. See PROGRESS.md.
+- [x] Deploy through SnapDeploy, verify dashboard discovery, direct scheduler replay, CRM note, report exports and memory samples.
+- [ ] Resolve GitHub account billing lock through support, verify hosted runner and cron. Test free-tier inference after secure key provisioning. See PROGRESS.md.

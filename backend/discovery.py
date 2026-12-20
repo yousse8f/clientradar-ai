@@ -37,6 +37,14 @@ def eligibility(title, location, body):
         re.I,
     ) and re.search(r"\b(remote|home based)\b", location, re.I):
         return "Restricted / check"
+    # An explicit place next to "remote" still needs eligibility review.
+    if re.search(r"\bremote\b", location, re.I) and not re.search(
+        r"\b(worldwide|anywhere|global|egypt)\b", location, re.I
+    ):
+        if re.sub(
+            r"\b(remote|fully|work|from|home|based)\b|[\W\d_]", "", location, flags=re.I
+        ):
+            return "Restricted / check"
     if location and not re.search(
         r"\b(remote|worldwide|anywhere|global|home based)\b", location, re.I
     ):

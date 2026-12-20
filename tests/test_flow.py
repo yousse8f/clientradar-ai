@@ -403,6 +403,8 @@ def test_remote_restrictions():
 
     assert eligibility("Engineer", "US - Remote", "AWS") == "Restricted / check"
     assert eligibility("Engineer", "US", "Remote worldwide") == "Restricted / check"
+    assert eligibility("Engineer", "SF, NY, Remote", "AWS") == "Restricted / check"
+    assert eligibility("Engineer", "Remote", "AWS") == "Remote / unknown"
     assert eligibility("Engineer", "", "distributed systems") == "Unknown"
     assert (
         eligibility("Engineer", "Home based - Worldwide", "AWS") == "Worldwide signal"

@@ -30,7 +30,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Score } from "./Score";
-import { pages, arabic, statuses, visible } from "./model";
+import { pages, arabic, statuses, visible, translations } from "./model";
 import "./style.css";
 const icons = [
   LayoutDashboard,
@@ -79,12 +79,16 @@ export function App() {
     [open, menu] = useState(!mobile()),
     [msg, tell] = useState(""),
     [busy, wait] = useState(false),
+    [offset, skip] = useState(0),
+    [stage, filterStage] = useState(""),
+    [region, filterRegion] = useState(""),
     [q, search] = useState(""),
     [proof, show] = useState<any[]>([]),
     [kinds, types] = useState<string[]>([]),
     [health, status] = useState<any>(),
     [chosen, pick] = useState<number[]>([]);
   const t = (en: string, a: string) => (ar ? a : en);
+  const tr = (x: string) => (ar ? (translations[x] ?? x) : x);
   const titles = ar ? arabic : pages;
   async function api(path: string, body?: any) {
     const res = await fetch("/api/" + path, {
@@ -96,7 +100,7 @@ export function App() {
     if (!res.ok) {
       const detail = (await res.json()).detail;
       throw Error(
-        typeof detail === "string" ? detail : "Check input · " + res.status,
+        typeof detail === "string" ? tr(detail) : "Check input · " + res.status,
       );
     }
     return res.json();
@@ -182,6 +186,9 @@ export function App() {
   }, [ar, dark]);
   function go(n: number) {
     if (n && d?.compact) void load(n);
+    skip(0);
+    filterStage("");
+    filterRegion("");
     page(n);
     if (mobile()) menu(false);
     search("");
@@ -222,6 +229,7 @@ export function App() {
   const run = (
     <button
       className="primary"
+      disabled={running || busy}
       onClick={() =>
         d.sources.some((s: any) => s.enabled) ? act("run") : go(16)
       }
@@ -252,68 +260,108 @@ export function App() {
       ))}
     </div>
   );
+  const batchSize = 50;
+  function pager(count: number) {
+    return (
+      count > batchSize && (
+        <div className="row">
+          <button
+            disabled={offset === 0}
+            onClick={() => skip(Math.max(0, offset - batchSize))}
+          >
+            {t("Previous", "السابق")}
+          </button>
+          <span>
+            {offset + 1}–{Math.min(count, offset + batchSize)} / {count}
+          </span>
+          <button
+            disabled={offset + batchSize >= count}
+            onClick={() => skip(offset + batchSize)}
+          >
+            {t("Next", "التالي")}
+          </button>
+        </div>
+      )
+    );
+  }
   function table(data: any[]) {
     return data.length ? (
-      <table>
-        <thead>
-          <tr>
-            {[
-              t("Opportunity", "الفرصة"),
-              t("Company", "الشركة"),
-              t("Market", "السوق"),
-              t("Eligibility", "الأهلية"),
-              t("Stage", "المرحلة"),
-              t("Score", "التقييم"),
-            ].map((x) => (
-              <th key={x}>{x}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((o) => (
-            <tr key={o.id}>
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label={o.title}
-                  checked={chosen.includes(o.id)}
-                  onChange={(e) =>
-                    pick(
-                      e.target.checked
-                        ? [...chosen, o.id]
-                        : chosen.filter((n) => n !== o.id),
-                    )
-                  }
-                />{" "}
-                <button
-                  className="link"
-                  onClick={() => detail(o.company, o.id)}
-                >
-                  {o.title}
-                </button>
-              </td>
-              <td>{o.name}</td>
-              <td>{o.market}</td>
-              <td>{o.remote}</td>
-              <td>{o.status}</td>
-              <td>
-                <Score total={o.score.total} />
-              </td>
+      <>
+        {i !== 0 && (
+          <p>
+            {data.length} {t("results", "نتيجة")} ·{" "}
+            {chosen.length
+              ? t("Selected for export", "محدد للتصدير") + " " + chosen.length
+              : t(
+                  "Export includes all opportunities unless rows are selected",
+                  "يشمل التصدير كل الفرص ما لم تُحدد صفوف",
+                )}
+          </p>
+        )}
+        {pager(data.length)}
+        <table>
+          <thead>
+            <tr>
+              {[
+                t("Opportunity", "الفرصة"),
+                t("Company", "الشركة"),
+                t("Market", "السوق"),
+                t("Eligibility", "الأهلية"),
+                t("Stage", "المرحلة"),
+                t("Score", "التقييم"),
+              ].map((x) => (
+                <th key={x}>{x}</th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.slice(offset, offset + batchSize).map((o) => (
+              <tr key={o.id}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={o.title}
+                    checked={chosen.includes(o.id)}
+                    onChange={(e) =>
+                      pick(
+                        e.target.checked
+                          ? [...chosen, o.id]
+                          : chosen.filter((n) => n !== o.id),
+                      )
+                    }
+                  />{" "}
+                  <button
+                    className="link"
+                    onClick={() => detail(o.company, o.id)}
+                  >
+                    {o.title}
+                  </button>
+                </td>
+                <td>{o.name}</td>
+                <td>{o.market}</td>
+                <td>{tr(o.remote)}</td>
+                <td>{tr(o.status)}</td>
+                <td>
+                  <Score total={o.score.total} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </>
     ) : (
       empty
     );
   }
   function contacts(data: any[]) {
-    return data.length
-      ? list(data, (x) => (
+    return data.length ? (
+      <>
+        {pager(data.length)}
+        {list(data.slice(offset, offset + batchSize), (x) => (
           <div className="row">
             <b>{company(x.company)?.name}</b>
             <a href={x.url}>{x.channel}</a>
-            <mark>{x.status}</mark>
+            <mark>{tr(x.status)}</mark>
             {d.verifier && x.status === "Domain Valid" && (
               <button
                 onClick={() =>
@@ -347,8 +395,11 @@ export function App() {
               {t("Delete", "حذف")}
             </button>
           </div>
-        ))
-      : empty;
+        ))}
+      </>
+    ) : (
+      empty
+    );
   }
   const c = d && company(id),
     p = d?.profiles[0],
@@ -359,7 +410,10 @@ export function App() {
       type="search"
       placeholder={t("Search records", "البحث")}
       value={q}
-      onChange={(e) => search(e.target.value)}
+      onChange={(e) => {
+        skip(0);
+        search(e.target.value);
+      }}
     />
   );
   const heading = t("Lead pipeline", "الفرص");
@@ -448,7 +502,7 @@ export function App() {
             ? list(d.jobs, (j) => (
                 <>
                   <b>
-                    #{j.id} · {j.status}
+                    #{j.id} · {tr(j.status)}
                   </b>{" "}
                   {j.created} ·{" "}
                   {Math.round(
@@ -562,11 +616,18 @@ export function App() {
               <section key={o.id}>
                 <a href={o.url}>{o.title} ↗</a>
                 <p>
-                  {o.location} · {o.remote} · {o.status}
+                  {o.location} · {tr(o.remote)} · {tr(o.status)}
                 </p>
-                <mark>{o.score.total} / 100</mark> {o.score.priority} ·{" "}
-                {o.score.confidence} · {o.score.quality}
-                {pretty(o.score.breakdown)}
+                <mark>{o.score.total} / 100</mark> {tr(o.score.priority)} ·{" "}
+                {tr(o.score.confidence)} · {tr(o.score.quality)}
+                {pretty(
+                  Object.fromEntries(
+                    Object.entries(o.score.breakdown).map(([k, v]) => [
+                      tr(k),
+                      v,
+                    ]),
+                  ),
+                )}
                 <p>
                   {d.signals
                     .filter((x: any) => x.opportunity === o.id)
@@ -626,7 +687,11 @@ export function App() {
                     <label>
                       CRM
                       <select name="status" defaultValue={o.status}>
-                        {opts(statuses)}
+                        {statuses.map((x) => (
+                          <option key={x} value={x}>
+                            {tr(x)}
+                          </option>
+                        ))}
                       </select>
                     </label>
                     <label>
@@ -664,7 +729,7 @@ export function App() {
                   d.activities.filter((x: any) => x.opportunity === o.id),
                   (x) => (
                     <p>
-                      {x.created} · {x.status} · {x.tags} · {x.note}
+                      {x.created} · {tr(x.status)} · {x.tags} · {x.note}
                     </p>
                   ),
                 )}
@@ -789,7 +854,7 @@ export function App() {
           {list(d.reports, (x) => (
             <details>
               <summary>
-                {x.period} · {x.created}
+                {tr(x.period)} · {x.created}
               </summary>
               {pretty(x.data)}
             </details>
@@ -811,6 +876,9 @@ export function App() {
               ["Stripe", "stripe", "stripe.com"],
               ["Remote", "remotecom", "remote.com"],
               ["Canonical", "canonical", "canonical.com"],
+              ["GitLab", "gitlab", "gitlab.com"],
+              ["Grafana Labs", "grafanalabs", "grafana.com"],
+              ["Elastic", "elastic", "elastic.co"],
             ].map(([name, board, domain]) => (
               <button
                 key={board}
@@ -994,7 +1062,7 @@ export function App() {
               {d.ai_history.length
                 ? d.ai_history.map((x: any, index: number) => (
                     <p key={index}>
-                      {x.created} · {x.provider} / {x.model} · {x.purpose} ·{" "}
+                      {x.created} · {x.provider} / {x.model} · {tr(x.purpose)} ·{" "}
                       {x.error || t("Success", "نجاح")} · {x.tokens ?? "—"}{" "}
                       {t("tokens", "رمز")} · {x.latency_ms ?? "—"} ms
                     </p>
@@ -1034,11 +1102,39 @@ export function App() {
       <section>
         <div className="row justify-between">
           {find}
+          <select
+            aria-label={t("Stage", "المرحلة")}
+            value={stage}
+            onChange={(e) => {
+              skip(0);
+              filterStage(e.target.value);
+            }}
+          >
+            <option value="">{t("All stages", "كل المراحل")}</option>
+            {statuses.map((x) => (
+              <option key={x} value={x}>
+                {tr(x)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t("Market", "السوق")}
+            value={region}
+            onChange={(e) => {
+              skip(0);
+              filterRegion(e.target.value);
+            }}
+          >
+            <option value="">{t("All markets", "كل الأسواق")}</option>
+            {opts([...new Set<string>(items.map((x) => x.market))].sort())}
+          </select>
           {exports("opportunities")}
         </div>
         {table(
           items.filter(
             (o) =>
+              (!region || o.market === region) &&
+              (!stage || o.status === stage) &&
               visible(i, o) &&
               matches(
                 [
