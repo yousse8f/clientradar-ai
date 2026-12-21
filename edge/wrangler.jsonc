@@ -10,7 +10,15 @@
     "run_worker_first": ["/api/*", "/health", "/ready"],
   },
   "triggers": { "crons": ["0 * * * *", "1 * * * *", "2 * * * *"] },
+  "vars": {
+    "APP_ORIGIN": "https://clientradar-v3.clientradar-y8f.workers.dev",
+  },
   "ratelimits": [
+    {
+      "name": "API_LIMIT",
+      "namespace_id": "93422",
+      "simple": { "limit": 120, "period": 60 },
+    },
     {
       "name": "AUTH_LIMIT",
       "namespace_id": "93421",

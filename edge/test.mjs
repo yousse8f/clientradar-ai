@@ -1,3 +1,4 @@
+import { acceptance } from "./saas-test.mjs";
 import { supportedScope } from "./src/tenders.ts";
 assert.equal(
   supportedScope("infrastructure", "We would like developers"),
@@ -300,6 +301,8 @@ try {
   await run("batch", {});
   await run("prospects");
   assert.equal((await run("list?view=jobs&state=Candidate")).length, 1);
+  await client.query("reset role");
+  await acceptance(client, fixture);
   await client.query("reset role");
   await client.query("insert into users(name) values('second')");
   await run("summary", undefined, 403);

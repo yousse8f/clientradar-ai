@@ -1,8 +1,31 @@
+import { admin } from "./admin.ts";
+import { connectGoogle, callback } from "./google.ts";
+import {
+  settings,
+  scoped,
+  init,
+  policy,
+  googleReady,
+  event,
+  fail,
+  type Actor,
+} from "./platform.ts";
+import { schedule, queue, work } from "./scheduler.ts";
 import { supportedScope } from "./tenders.ts";
 import { neon } from "@neondatabase/serverless";
-import { auth, owner } from "./auth.ts";
-import { discover, enqueue, qualify, rescore } from "./jobs.ts";
+import { auth, principal, token } from "./auth.ts";
+import { discover, enqueue, rescore } from "./jobs.ts";
 export type Env = {
+  APP_ORIGIN?: string;
+  ADMIN_ORIGIN?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  MAIL_KEY?: string;
+  API_LIMIT?: RateLimit;
+  MODEL?: string;
+  AI_LIMIT?: number;
   DATABASE_URL: string;
   AUTH_URL: string;
   OWNER_ID: string;
@@ -68,12 +91,79 @@ export async function api(
   db: DB,
   env: Env,
   ctx: ExecutionContext,
+  actor?: Actor,
+  rules: any = {},
 ) {
   const url = new URL(req.url),
     route = url.pathname.slice(5),
     arg = url.searchParams;
   const [guard] = await db`select count(*)::int n,min(id) first_id from users`;
   if (guard.n !== 1 || guard.first_id !== 1) return json(null, 403);
+  const tenant = !!actor && !actor.legacy;
+  if (actor) {
+    if (arg.has("tenant") || arg.has("owner") || arg.has("userId"))
+      return fail(403, "scope");
+    const feature: Record<string, string> = {
+      reports: "reports",
+      report: "reports",
+      batch: "discovery",
+      run: "discovery",
+      tenders: "freelance",
+      tracked: "freelance",
+      "tender-note": "freelance",
+      prospects: "remote",
+      companies: "remote",
+      list:
+        arg.get("view") === "intel"
+          ? "startup"
+          : arg.get("view") === "freelance" || arg.get("view") === "clients"
+            ? "freelance"
+            : "remote",
+    };
+    if (
+      route === "list" &&
+      arg.get("view") === "all" &&
+      (!rules.remote || !rules.freelance || !rules.startup)
+    )
+      return fail(403, "feature");
+    if (feature[route] && !rules[feature[route]]) return fail(403, "feature");
+    if (route === "items") {
+      const kinds = [
+        "draft",
+        "saved",
+        "application",
+        "contact",
+        "notification",
+      ];
+      if (req.method === "GET") {
+        const id = arg.get("id");
+        if (id && !/^\d{1,9}$/.test(id)) return fail(400, "id");
+        const rows =
+          await db`select id,kind,body,created from workspace.items where (${id}::int is null or id=${id}::int) order by id desc limit 100`;
+        return id && !rows.length ? fail(404, "item") : json(rows);
+      }
+      if (
+        req.method === "POST" &&
+        Number(req.headers.get("content-length") || Infinity) < 16000
+      ) {
+        const b = (await req.json()) as any;
+        if (
+          !kinds.includes(b.kind) ||
+          typeof b.body !== "string" ||
+          !b.body.trim() ||
+          b.body.length > 5000 ||
+          Object.keys(b).length !== 2
+        )
+          return fail(422, "item");
+        return json(
+          (
+            await db`insert into workspace.items(kind,body) select ${b.kind},${b.body} where (select count(*) from workspace.items)<500 returning id`
+          )[0] || null,
+        );
+      }
+      return fail(400, "item");
+    }
+  }
   if (req.method === "GET") {
     if (route === "profile")
       return json(
@@ -95,16 +185,37 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
 (select count(*) from radar_usage where started>now()-interval '24 hours')::int calls,(select count(*) from radar_usage where status='error' and started>now()-interval '24 hours')::int errors,(select sum(tokens) from radar_usage where started>now()-interval '24 hours') tokens,
 (select failure from radar_usage order by id desc limit 1) failure,(select remaining from radar_usage order by id desc limit 1) remaining from radar_control`;
       const queue =
-        await db`select q.*,coalesce(s.board,'EU � TED') board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
+        await db`select q.*,coalesce(s.board,${tenant ? "Profile matching" : "EU · TED"}::text) board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
       const sources =
         await db`select board,checked from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
+      const [personal] = actor
+        ? await db`select details->>'fullName' as name,details->>'onboarded' as onboarded,jsonb_array_length(coalesce(details::jsonb->'versions','[]')) cvs,jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects,
+ (select count(*)::int from workspace.items where kind='draft') drafts,
+ (select count(*)::int from workspace.items where kind='saved') saved,
+ (select count(*)::int from workspace.items where kind='application') applications,
+ (select count(*)::int from opportunities where status='Replied') replies,
+ (select count(*)::int from opportunities where category='launch') startups,
+ (select count(*)::int from followups where closed=0 and due::date>=current_date) upcoming,
+ exists(select from workspace.mailboxes where provider='gmail') gmail from profiles where owner=1`
+        : [];
       return json({
+        personal,
+        linked: !!actor?.google,
+        tenant: !!tenant,
+        features: actor
+          ? {
+              ...rules,
+              google: rules.google && googleReady(env),
+              integrations: rules.integrations && googleReady(env, true),
+            }
+          : undefined,
         metrics,
         system,
         queue,
         sources,
-        email: env.OWNER_EMAIL,
-        provider: env.GROQ_KEY ? "Groq" : "Workers AI",
+        email: actor?.email || env.OWNER_EMAIL,
+        provider:
+          rules.provider === "groq" && env.GROQ_KEY ? "Groq" : "Workers AI",
       });
     }
     const offset = Math.min(
@@ -177,7 +288,32 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
     )
       return json(null, 413);
     const b = (await req.json()) as any;
+    if (
+      !b ||
+      typeof b !== "object" ||
+      [
+        "role",
+        "owner",
+        "tenant",
+        "userId",
+        "overrides",
+        "permissions",
+        "quota",
+      ].some((k) => k in b)
+    )
+      return fail(403, "scope");
     if (route === "details") {
+      if (actor && (!rules.cv || !rules.portfolio)) {
+        const [old] = await db`select details from profiles where owner=1`;
+        if (
+          (!rules.cv &&
+            JSON.stringify(old.details?.versions || []) !==
+              JSON.stringify(b.versions)) ||
+          (!rules.portfolio &&
+            JSON.stringify(old.details?.work || []) !== JSON.stringify(b.work))
+        )
+          return fail(403, "feature");
+      }
       if (
         !b ||
         typeof b !== "object" ||
@@ -216,7 +352,10 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
       await db`with saved as(update profiles set details=${JSON.stringify(b)}::json where owner=1 and details::jsonb is distinct from ${JSON.stringify(b)}::jsonb returning owner),
 changed as(update radar_control set revision=revision+1 where exists(select from saved) returning revision)
 update radar_fit set revision=changed.revision,fit=fit||'{"have":[],"projects":[],"missing":[],"reasons":["Outside focus"]}'::jsonb from changed where fit->>'decision'='Rejected'`;
-      ctx.waitUntil(rescore(db));
+      if (!actor || (rules.discovery && rules.remote)) {
+        if (!tenant) ctx.waitUntil(rescore(db));
+        else if (await queue(db, rules)) ctx.waitUntil(work(db));
+      }
     } else if (route === "tender-note") {
       if (
         typeof b.note !== "string" ||
@@ -225,8 +364,9 @@ update radar_fit set revision=changed.revision,fit=fit||'{"have":[],"projects":[
         (b.due && !/^\d{4}-\d\d-\d\d$/.test(b.due))
       )
         return json(null, 422);
-      const rows =
-        await db`update radar_tenders set note=${b.note.trim() || null},due=${b.due || null} where notice=${b.id} returning notice`;
+      const rows = tenant
+        ? await db`insert into workspace.annotations(notice,note,due) select notice,${b.note.trim() || null},${b.due || null} from radar_tenders where notice=${b.id} on conflict(tenant,notice) do update set note=excluded.note,due=excluded.due returning notice`
+        : await db`update radar_tenders set note=${b.note.trim() || null},due=${b.due || null} where notice=${b.id} returning notice`;
       if (!rows.length) return json(null, 404);
     } else if (route === "crm") {
       if (
@@ -249,21 +389,44 @@ update radar_fit set revision=changed.revision,fit=fit||'{"have":[],"projects":[
       )
         return json(null, 422);
       const now = new Date().toISOString();
-      await db`with changed as(update opportunities set status=${b.status} where id=${b.id} returning id),
+      if (tenant) {
+        const rows =
+          await db`with changed as(insert into activities(opportunity,status,note,created) select id,${b.status},${b.note},now() from opportunities where id=${b.id} returning opportunity),
+ closed as(update followups set closed=1 where opportunity in(select opportunity from changed) and closed=0),
+ added as(insert into followups(created,opportunity,due,closed) select now(),opportunity,${b.due || null},0 from changed where ${!!b.due}) select * from changed`;
+        if (!rows.length) return fail(404, "opportunity");
+      } else
+        await db`with changed as(update opportunities set status=${b.status} where id=${b.id} returning id),
 log as(insert into activities(created,opportunity,status,note) select ${now},id,${b.status},${b.note} from changed),
 closed as(update followups set closed=1 where opportunity=${b.id} and closed=0)
 insert into followups(created,opportunity,due,closed) select ${now},id,${b.due || null},0 from changed where ${!!b.due}`;
     } else if (route === "batch") {
+      if (actor && !rules.remote && route === "batch")
+        return fail(403, "disabled");
+      if (tenant) {
+        if (!(await queue(db, rules))) return fail(429, "quota");
+        return json({ processed: await work(db) });
+      }
       return json({ processed: await rescore(db) });
     } else if (route === "run") {
-      const queued = await enqueue(db, true);
+      if (tenant) {
+        if (!(await queue(db, rules))) return fail(429, "quota");
+        ctx.waitUntil(work(db));
+        return json(true);
+      }
+      const queued = await enqueue(db, true, rules);
       if (!queued.length) return json(null, 409);
-      ctx.waitUntil(discover(db));
+      ctx.waitUntil(discover(db, rules));
     } else if (
       route === "control" &&
       typeof b.enabled === "boolean" &&
       typeof b.ai === "boolean"
     ) {
+      if (
+        actor &&
+        ((b.enabled && !rules.scheduled) || (b.ai && !rules.discovery))
+      )
+        return fail(403, "feature");
       await db`update radar_control set enabled=${b.enabled},ai=${b.ai}`;
     } else if (
       route === "job" &&
@@ -296,53 +459,113 @@ export default {
           return json({ ready: false }, 503);
         const [check] = await connect(
           env,
-        )`select singleton from radar_control where (select count(*) from users)=1 and exists(select from profiles where owner=1)`;
+        )`select singleton from radar_control where (select count(*) from users)=1 and exists(select from profiles where owner=1) and (select count(*) from radar_ops)>=0 and not exists(select from workspace.profiles)`;
         if (!check) throw Error();
         return json({ ready: true });
       }
+      const origin = req.headers.get("Origin");
+      const isAdmin = url.pathname.startsWith("/api/v1/admin/");
+      const cors =
+        isAdmin &&
+        env.ADMIN_ORIGIN &&
+        origin === env.ADMIN_ORIGIN &&
+        origin.startsWith("https://");
+      if (origin && origin !== url.origin && !cors) return fail(403, "origin");
+      if (cors && req.method === "OPTIONS")
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": origin!,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Headers": "Content-Type, X-Radar",
+            "Access-Control-Allow-Methods": "GET, PATCH",
+            Vary: "Origin",
+          },
+        });
       if (
         req.method !== "GET" &&
-        (req.headers.get("Origin") !== url.origin ||
-          req.headers.get("X-Radar") !== "1")
+        (!origin || req.headers.get("X-Radar") !== "1")
       )
-        return json(null, 403);
-      if (req.method === "POST" && url.pathname.startsWith("/api/auth/")) {
-        const action = url.pathname.slice(10);
-        if (action !== "logout") {
-          const mail = ["code", "recovery"].includes(action);
-          const key = mail
-            ? "owner-mail"
-            : "login-" + req.headers.get("CF-Connecting-IP");
-          if (!(await env.AUTH_LIMIT.limit({ key })).success)
-            return json(null, 429);
+        return fail(403, "csrf");
+      const handle = async () => {
+        const action = url.pathname.startsWith("/api/auth/")
+          ? url.pathname.slice(10)
+          : "";
+
+        const key = req.headers.get("CF-Connecting-IP") || "local";
+        if (env.API_LIMIT && !(await env.API_LIMIT.limit({ key })).success)
+          return fail(429, "rate");
+        if (
+          action &&
+          action !== "options" &&
+          action !== "logout" &&
+          !(await env.AUTH_LIMIT.limit({ key })).success
+        )
+          return fail(429, "rate");
+        if (!token(req) && !action) return fail(401, "login_required");
+        const db = connect(env);
+        const config = await settings(db);
+        if (action === "options" && req.method === "GET")
+          return json({
+            google: config.google && googleReady(env),
+            registration: config.registration,
+            maintenance: config.maintenance,
+          });
+        if (action === "callback" && req.method === "GET") {
+          try {
+            const result = await callback(req, db, env, config, (id) =>
+              scoped(db, id),
+            );
+            if (result.ok || result.status === 303) return result;
+          } catch {}
+          await event(db, null, "oauth.denied");
+          return new Response(null, {
+            status: 303,
+            headers: { Location: "/#denied", "Referrer-Policy": "no-referrer" },
+          });
         }
-        return await auth(req, env, action);
+        if (
+          action &&
+          req.method === "POST" &&
+          !["link", "unlink", "gmail", "disconnect"].includes(action)
+        ) {
+          if (action === "google")
+            return connectGoogle(req, db, env, null, config, action);
+          return auth(req, env, action, db, config.registration);
+        }
+        const actor = await principal(req, db, env, config.registration);
+        if (!actor) return fail(401, "login_required");
+        if (isAdmin) return admin(req, db, env, actor);
+        const rules = policy(config, actor);
+        const local = scoped(db, actor.id, actor.legacy);
+        if (
+          action &&
+          req.method === "POST" &&
+          ["link", "unlink", "gmail", "disconnect"].includes(action)
+        )
+          return connectGoogle(req, local, env, actor, rules, action);
+        if (config.maintenance) return fail(503, "maintenance");
+        if (!actor.legacy) await init(local);
+        return api(req, local, env, ctx, actor, rules);
+      };
+      const response = await handle();
+      if (cors) {
+        response.headers.set("Access-Control-Allow-Origin", origin!);
+        response.headers.set("Access-Control-Allow-Credentials", "true");
+        response.headers.set("Vary", "Origin");
       }
-      if (!(await owner(req, env))) return json(null, 401);
-      return await api(req, connect(env), env, ctx);
+      return response;
     } catch (e) {
+      if (e instanceof SyntaxError) return fail(400, "json");
       console.error("worker", e instanceof Error ? e.name : "unknown");
-      return json(null, 503);
+      if (env.DATABASE_URL)
+        ctx.waitUntil(
+          event(connect(env), null, "worker.failed", "errors").catch(() => {}),
+        );
+      return fail(503, "service");
     }
   },
   async scheduled(event: ScheduledController, env: Env) {
-    if (!env.DATABASE_URL) return;
-    const db = connect(env);
-    const [safe] =
-      await db`update radar_control set heartbeat=now() where (select count(*) from users)=1 and exists(select from profiles where owner=1) returning singleton`;
-    if (!safe) return;
-    // Separate CPU budgets, within the same Neon wake window.
-    switch (event.cron) {
-      case "0 * * * *":
-        await enqueue(db, false);
-        await discover(db);
-        break;
-      case "1 * * * *":
-        await rescore(db);
-        break;
-      case "2 * * * *":
-        await qualify(db, env);
-        break;
-    }
+    if (env.DATABASE_URL) await schedule(connect(env), env, event.cron);
   },
 };
