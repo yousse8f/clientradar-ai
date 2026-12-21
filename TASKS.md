@@ -35,3 +35,13 @@
 - [x] Exercise real company description, public contact page, source replay and synthetic browser journey. See docs/ACCEPTANCE.md.
 - [x] Add bounded worker catch-up, retries, heartbeat and availability checks. No temporary observation requirement.
 - [ ] Verify live owner access, Groq inference, external runner unlock, no-sleep hosting and remaining dashboard acceptance gaps.
+
+## Serverless migration • 2026-12-21
+
+- [x] Verify Neon Free, back up production, migrate additively and use restricted database grants.
+- [x] Deploy Worker with Static Assets, managed authentication, queue, Cron configuration and Workers AI. Keep SnapDeploy rollback.
+- [x] Rescore 1,717 records, verify Canonical, run six enabled boards and import five distinct public buyers. Test validated AI inference.
+- [x] Exercise eleven screens, browser CV parsing, portfolio, report export and RTL with isolated fixtures. Test PostgreSQL role and queue recovery.
+- [ ] Complete live owner OTP, reset and dashboard acceptance. Verify scheduled completion, quota behavior and recovery at scale. Test restore into an isolated branch.
+- [ ] Provision a verified free Groq key if available. Resolve GitHub runner access before enabling release CI. Do not run application discovery on Actions.
+- [ ] Validate genuine freelance feeds, supplier eligibility, verified professional contacts, full localization and multi-user isolation before expanding access. Keep registration off.

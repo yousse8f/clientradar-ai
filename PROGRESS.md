@@ -60,3 +60,11 @@ Root image defaults to a single production web process with locked migrations an
 - Release 51c08b1 reached SnapDeploy. Root served index-CnG4BSim.js, readiness and favicon returned 200, anonymous overview and state 401. 502 responses observed during replacement. Windows owner credential rejected. No ignored .env.cloud.
 - Git Credential Manager permitted push and read-only GitHub API checks. Run 50635071047 was blocked by account billing. DISCOVERY_ENABLED was 1. DATABASE_URL was the only Actions secret listed. No billing changes.
 - Next release adds board freshness, daily caps, company attribution, CV section extraction and opt-in AI review, password rotation, worker catch-up and test coverage. See docs/ACCEPTANCE.md and TESTING.md. No hosting migration. Preserve profiles and existing contact history. Recheck public bundle after auto-deployment.
+
+## 2026-12-21 • Serverless migration
+
+Continued migration/v3-serverless from 9e3c6f3. Before migration Neon reported schema 004 and one user. Created private compute-free rollback branch rollback-before-v3-20261221. Applied additive migrations and limited database grants. Provisioned email-verified owner access through Neon Auth with public email signup disabled and shared OAuth removed. Legacy user credentials unchanged. Deployed https://clientradar-v3.clientradar-y8f.workers.dev using Workers Static Assets, Cron and Workers AI. See docs/V3.md for operations and rollback.
+
+The previous hosted GitHub job failed without steps and the account usage endpoint returned 404. Disabled the legacy GitHub discovery variable (read back 0). The release workflow is manual and unprovisioned. SnapDeploy was not removed. A later legacy readiness check returned the sleeping container page. No paid changes or outreach.
+
+Saved production V3 scores in radar_fit. Completed real Greenhouse and TED intake via the TypeScript handler using Neon from a one-off local verification process. No personal data was used in model probes. The initial tender AI output failed validation. After schema enforcement, Workers AI selected an indexed passage and stored the consulting classification for 834690-2026. These scope estimates do not determine bid eligibility.

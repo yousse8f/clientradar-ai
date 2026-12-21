@@ -1,0 +1,93 @@
+import { test, expect } from "@playwright/test";
+import { zipSync, strToU8 } from "fflate";
+test.use({ channel: process.env.CI ? "chromium" : "msedge" });
+test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fixtures", async ({
+  page,
+}) => {
+  let profile: any = { work: [], versions: [] };
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("**/api/**", async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname.slice(5);
+    if (path === "details") profile = req.postDataJSON();
+    const json =
+      path === "profile"
+        ? profile
+        : path === "summary"
+          ? {
+              metrics: { records: 1, documented: 1 },
+              queue: [],
+              sources: [],
+              system: {},
+              email: "owner@example.invalid",
+            }
+          : path === "reports"
+            ? [{ period: "snapshot", records: 1, id: 1 }]
+            : [];
+    await route.fulfill({ json });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  const nav = page.locator("aside button");
+  await expect(nav).toHaveCount(11);
+  for (let i = 0; i < 11; i++) {
+    const name = await nav.nth(i).innerText();
+    await nav.nth(i).click();
+    await expect(page.locator("article h1")).toHaveText(name);
+  }
+  await nav.nth(2).click();
+  await expect(page.getByText(/Public procurement/)).toBeVisible();
+  await page.locator("article select").first().selectOption("prospects");
+  await expect(page.getByText("Research prospects only")).toBeVisible();
+  await nav.nth(5).click();
+  const input = page.locator("input[type=file]");
+  await input.setInputFiles({
+    name: "sample.docx",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from(
+      zipSync({
+        "word/document.xml": strToU8(
+          '<w:document xmlns:w="urn:test"><w:p>Skills: Python</w:p></w:document>',
+        ),
+      }),
+    ),
+  });
+  await expect(page.getByLabel("Confirm skills")).toHaveValue("Python");
+  const pdf = await page.context().newPage();
+  await pdf.setContent("<h1>Skills: React</h1>");
+  const buffer = await pdf.pdf();
+  await pdf.close();
+  await input.setInputFiles({
+    name: "sample.pdf",
+    mimeType: "application/pdf",
+    buffer,
+  });
+  await expect(page.getByLabel("Confirm skills").last()).toHaveValue("React");
+  await page.getByText("Save and rescore").click();
+  await expect.poll(() => profile.versions.length).toBe(2);
+  await nav.nth(6).click();
+  await page.getByText("Add project").click();
+  await page.getByLabel("Project name").fill("Demo");
+  await page.getByLabel("Description", { exact: true }).fill("Python");
+  await page.getByText("Suggest technologies from description").click();
+  await expect(page.getByLabel("Technologies used")).toHaveValue("Python");
+  await page.getByText("Save and rescore").click();
+  await expect.poll(() => profile.work.length).toBe(1);
+  await page.getByText("Remove project").click();
+  await page.getByText("Save and rescore").click();
+  await expect.poll(() => profile.work.length).toBe(0);
+  await nav.nth(8).click();
+  const download = page.waitForEvent("download");
+  await page.getByText("CSV").click();
+  expect((await download).suggestedFilename()).toBe("radar-reports.csv");
+  await page.setViewportSize({ width: 375, height: 720 });
+  await page.getByText("العربية").click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await page.getByLabel("Menu").click();
+  await nav.nth(0).click();
+  await expect(page.locator("article h1")).toHaveText("نظرة عامة");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+  expect(errors).toEqual([]);
+});

@@ -1581,4 +1581,7 @@ export function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+if (import.meta.env.MODE === "edge") {
+  import("./Workspace").then(({ Workspace }) => root.render(<Workspace />));
+} else root.render(<App />);

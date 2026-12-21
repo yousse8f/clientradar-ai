@@ -16,3 +16,5 @@ __pycache__/
 test-results/
 .local/
 *.tsbuildinfo
+.wrangler/
+.dev.vars*

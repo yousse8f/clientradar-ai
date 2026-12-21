@@ -64,6 +64,24 @@ with tempfile.TemporaryDirectory(dir=".local") as folder:
             f"postgresql+psycopg://postgres:{pw}@127.0.0.1:{port}/postgres"
         )
         subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=short"], check=True)
+        if "--edge" in sys.argv:
+            import psycopg
+
+            with psycopg.connect(
+                os.environ["TEST_DATABASE_URL"].replace("+psycopg", ""), autocommit=True
+            ) as conn:
+                conn.execute("create database edge_tests")
+            os.environ["TEST_DATABASE_URL"] = (
+                os.environ["TEST_DATABASE_URL"].rsplit("/", 1)[0] + "/edge_tests"
+            )
+            env = {
+                **os.environ,
+                "DATABASE_URL": os.environ["TEST_DATABASE_URL"],
+                "INITIAL_PASSWORD": secrets.token_urlsafe(),
+            }
+            for args in [["alembic", "upgrade", "head"], ["backend.setup"]]:
+                subprocess.run([sys.executable, "-m", *args], env=env, check=True)
+            subprocess.run(["node", "edge/test.mjs"], check=True)
         if "--tls" in sys.argv:
             subprocess.run(
                 [sys.executable, "-m", "scripts.tls_smoke"],

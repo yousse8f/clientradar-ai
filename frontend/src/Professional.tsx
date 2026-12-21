@@ -37,7 +37,14 @@ const project = {
   industry: "Industry|المجال",
   evidence: "Evidence of your work|أدلة خبرتك",
 };
-export function Professional({ ar, initial, portfolio, api, reload }: any) {
+export function Professional({
+  ar,
+  initial,
+  portfolio,
+  api,
+  reload,
+  edge,
+}: any) {
   const [info, set] = useState<any>({ versions: [], work: [], ...initial }),
     [note, message] = useState(""),
     [busy, wait] = useState(false);
@@ -67,6 +74,7 @@ export function Professional({ ar, initial, portfolio, api, reload }: any) {
   }
   const [review, reviewed] = useState<any>(null);
   function analyze(text: string, purpose: string, index: number) {
+    if (edge) return null;
     return (
       <>
         <button
@@ -157,7 +165,13 @@ export function Professional({ ar, initial, portfolio, api, reload }: any) {
         void run(async () => {
           await api("details", info);
           await reload();
-          message(t("Saved and rescored|تم الحفظ وإعادة التقييم"));
+          message(
+            edge
+              ? t(
+                  "Saved. Scores will refresh in batches.|تم الحفظ وستحدث الدرجات تدريجياً",
+                )
+              : t("Saved and rescored|تم الحفظ وإعادة التقييم"),
+          );
         });
       }}
     >

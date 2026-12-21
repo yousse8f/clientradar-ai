@@ -4,10 +4,15 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "lint": "tsc --noEmit --noUnusedLocals"
+    "lint": "tsc --noEmit --noUnusedLocals",
+    "preview": "vite preview --host 127.0.0.1 --strictPort",
+    "edge": "tsc --noEmit && vite build --mode edge",
+    "browser:edge": "playwright test -c playwright.edge.ts"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "lucide-react": "latest",
+    "pdfjs-dist": "^6.5.438",
     "react": "latest",
     "react-dom": "latest"
   },

@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { match } from "./src/match.ts";
+import { validate, discover, enqueue, qualify } from "./src/jobs.ts";
+import worker, { api } from "./src/index.ts";
+import pg from "pg";
+import { readFileSync } from "node:fs";
+import { owner, auth } from "./src/auth.ts";
+const fixture = {
+  OWNER_EMAIL: "owner@example.invalid",
+  OWNER_ID: "a",
+  AUTH_URL: "https://example.invalid",
+};
+const before = globalThis.fetch;
+let user = { id: "a", email: fixture.OWNER_EMAIL, emailVerified: true };
+globalThis.fetch = async () =>
+  Response.json(
+    { user },
+    {
+      headers: {
+        "set-cookie": "__Secure-neon-auth.session_token=fixture; HttpOnly",
+      },
+    },
+  );
+const login = await auth(
+  new Request("https://test/api/auth/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Content-Length": "50" },
+    body: JSON.stringify({ email: user.email, otp: "test" }),
+  }),
+  fixture,
+  "verify",
+);
+const session = login.headers.get("set-cookie");
+assert.match(session, /HttpOnly; Secure; SameSite=Strict/);
+const request = new Request("https://test/api/summary", {
+  headers: { cookie: session.split(";")[0] },
+});
+assert(await owner(request, fixture));
+user.id = "b";
+assert(!(await owner(request, fixture)));
+user.id = "a";
+user.emailVerified = false;
+assert(!(await owner(request, fixture)));
+globalThis.fetch = before;
+const profile = {
+  work: [
+    {
+      name: "Dashboard",
+      technologies: "Python, React",
+      responsibilities: "Implemented React UI",
+      evidence: "Source code",
+    },
+  ],
+  versions: [],
+};
+const fit = (title, body) =>
+  match(title, "Remote worldwide", body, "job", profile);
+assert.equal(
+  fit(
+    "Canonical Ubuntu Linux Kernel Engineer",
+    "Cloud Linux Integration required",
+  ).score,
+  0,
+);
+assert.equal(
+  fit("Backend Engineer", "Python and Rust required").decision,
+  "Review",
+);
+assert.equal(fit("Backend Engineer", "Python required").decision, "Candidate");
+assert.equal(
+  fit("Freelance Backend Engineer", "Python required").kind,
+  "contract",
+);
+assert.equal(
+  fit("Backend Engineer", "Python required. US residents only").decision,
+  "Review",
+);
+assert.throws(() => validate({ decision: "support", index: 9 }, ["real"]));
+assert.equal(
+  (await worker.fetch(new Request("https://site/api/list"), {}, {})).status,
+  401,
+);
+assert.equal(
+  (
+    await worker.fetch(
+      new Request("https://site/api/run", { method: "POST" }),
+      {},
+      {},
+    )
+  ).status,
+  403,
+);
+console.log("Matching, evidence and access assertions passed");
+if (!process.env.TEST_DATABASE_URL) process.exit();
+const url = new URL(process.env.TEST_DATABASE_URL.replace("+psycopg", ""));
+assert.equal(url.hostname, "127.0.0.1");
+const client = new pg.Client({ connectionString: url.href });
+await client.connect();
+const db = async (parts, ...values) =>
+  (
+    await client.query(
+      parts.reduce((q, s, i) => q + (i ? "$" + i : "") + s, ""),
+      values,
+    )
+  ).rows;
+const tasks = [];
+async function run(route, data, status = 200) {
+  const body = JSON.stringify(data);
+  const r = await api(
+    new Request(
+      "https://test/api/" + route,
+      body
+        ? {
+            method: "POST",
+            body,
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Length": Buffer.byteLength(body),
+            },
+          }
+        : {},
+    ),
+    db,
+    {},
+    {
+      waitUntil(p) {
+        tasks.push(p);
+      },
+    },
+  );
+  assert.equal(r.status, status, route);
+  await Promise.all(tasks);
+  return r.json();
+}
+try {
+  const migration = readFileSync(
+    new URL("migrate.sql", import.meta.url),
+    "utf8",
+  );
+  await client.query(migration);
+  await client.query(migration);
+  await client.query("create role radar_v3");
+  await client.query(
+    readFileSync(new URL("grants.sql", import.meta.url), "utf8"),
+  );
+  await client.query("set role radar_v3");
+  await run("details", profile);
+  assert.deepEqual(await run("profile"), profile);
+  await client.query("reset role");
+  await client.query(
+    "insert into companies(name,domain) values ('Test','example.org'); insert into sources(company,kind,enabled,board) values(1,'greenhouse',1,'test'); insert into opportunities(company,title,category,status,seen,listed) values(1,'Backend Engineer','job','New',now(),1)",
+  );
+  await client.query("set role radar_v3");
+  await run("crm", {
+    id: 1,
+    status: "Reviewing",
+    note: "Test",
+    due: "2027-01-01",
+  });
+  await run("report", {});
+  assert.equal((await run("reports")).length, 1);
+  assert.equal((await run("list?view=crm"))[0].note, "Test");
+  assert.equal((await run("companies")).length, 1);
+  await run("control", { enabled: true, ai: true });
+  assert.equal((await run("summary")).system.ai, true);
+  await enqueue(db, true);
+  await run("job", { id: 1, state: "paused" });
+  await run("job", { id: 1, state: "queued" });
+  await client.query(
+    "update radar_queue set state='running',lease=now()-interval '1 hour',attempt=1",
+  );
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    Response.json(
+      url.includes("ted.europa.eu")
+        ? {
+            notices: [
+              {
+                "publication-number": "123-2026",
+                "buyer-name": { eng: ["Fixture buyer"] },
+                "notice-title": { eng: "DevOps services" },
+                "description-lot": {
+                  eng: ["Cloud infrastructure engineering"],
+                },
+                "publication-date": "2020-01-01",
+                "deadline-receipt-tender-date-lot": ["2099-01-01"],
+              },
+            ],
+          }
+        : url.endsWith("/1")
+          ? { id: 1, content: "Python required. Remote worldwide." }
+          : {
+              jobs: [
+                {
+                  id: 1,
+                  title: "Backend Engineer",
+                  absolute_url: "https://example.invalid/1",
+                  location: { name: "Remote worldwide" },
+                },
+              ],
+            },
+    );
+  await discover(db);
+  await discover(db);
+  assert.equal((await run("tenders")).length, 1);
+  globalThis.fetch = original;
+  assert.equal((await run("summary")).queue[0].state, "complete");
+  assert.equal((await run("summary")).queue[0].result.added, 1);
+  await run("tender-note", {
+    id: "123-2026",
+    note: "Review",
+    due: "2098-12-30",
+  });
+  assert.equal((await run("tracked"))[0].note, "Review");
+  let calls = 0;
+  const env = {
+    AI: {
+      run: async () => {
+        calls++;
+        return {
+          response: { decision: "infrastructure", index: 0 },
+          usage: { total_tokens: 10 },
+        };
+      },
+    },
+  };
+  await qualify(db, env);
+  assert.equal((await run("tracked"))[0].analysis.scope, "infrastructure");
+  await qualify(db, env);
+  assert.equal(calls, 1);
+  await run("batch", {});
+  await run("prospects");
+  assert.equal((await run("list?view=jobs&state=Candidate")).length, 1);
+  await client.query("reset role");
+  await client.query("insert into users(name) values('second')");
+  await run("summary", undefined, 403);
+  console.log(
+    "Migration replay, profile, CRM, reports, queue recovery, isolation passed",
+  );
+} finally {
+  await client.end();
+}

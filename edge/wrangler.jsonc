@@ -1,0 +1,21 @@
+{
+  "name": "clientradar-v3",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../frontend/dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/health", "/ready"],
+  },
+  "triggers": { "crons": ["0 * * * *"] },
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMIT",
+      "namespace_id": "93421",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
+  "ai": { "binding": "AI" },
+}
