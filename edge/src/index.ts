@@ -1,5 +1,5 @@
 import { admin } from "./admin.ts";
-import { connectGoogle, callback } from "./google.ts";
+import { connectGoogle, googleCallback } from "./google.ts";
 import {
   settings,
   scoped,
@@ -527,32 +527,7 @@ export default {
             maintenance: config.maintenance,
           });
         if (action === "callback" && req.method === "GET") {
-          try {
-            const result = await callback(req, db, env, config, (id) =>
-              scoped(db, id),
-            );
-            if (result.ok || result.status === 303) return result;
-            if (
-              result.status === 403 &&
-              ((await result.json()) as any).error === "link_from_settings"
-            ) {
-              await event(db, null, "oauth.link_required");
-              return new Response(null, {
-                status: 303,
-                headers: {
-                  Location: "/#link",
-                  "Referrer-Policy": "no-referrer",
-                },
-              });
-            }
-          } catch {
-            await event(db, null, "oauth.exchange_failed");
-          }
-          await event(db, null, "oauth.denied");
-          return new Response(null, {
-            status: 303,
-            headers: { Location: "/#denied", "Referrer-Policy": "no-referrer" },
-          });
+          return googleCallback(req, db, env, config, (id) => scoped(db, id));
         }
         if (
           action &&

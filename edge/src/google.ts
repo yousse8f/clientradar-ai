@@ -1,5 +1,6 @@
 import * as oauth from "oauth4webapi";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { request } from "./network.ts";
 import { token, digest } from "./auth.ts";
 import {
   fail,
@@ -68,12 +69,11 @@ export async function connectGoogle(
     const [mail] =
       await db`select cipher from workspace.mailboxes where provider='gmail'`;
     if (mail) {
-      const r = await fetch("https://oauth2.googleapis.com/revoke", {
+      const r = await request("https://oauth2.googleapis.com/revoke", {
         method: "POST",
         body: new URLSearchParams({
           token: await vault(env, a.id, mail.cipher, true),
         }),
-        redirect: "error",
       });
       if (!r.ok) return fail(502, "revocation_failed");
       await db`delete from workspace.mailboxes where provider='gmail'`;
@@ -124,13 +124,17 @@ export async function callback(
   env: Env,
   config: any,
   scopeDb: (id: string) => DB,
+  trace = { stage: "callback" },
 ) {
   const url = new URL(req.url),
     state = url.searchParams.get("state"),
     code = url.searchParams.get("code"),
     binding = token(req, flow);
-  if (!state || !code || !binding || url.origin !== env.APP_ORIGIN)
+  if (url.searchParams.has("error")) return fail(400, "provider_denied");
+  if (!binding) return fail(400, "missing_binding");
+  if (!state || !code || url.origin !== env.APP_ORIGIN)
     return fail(400, "callback");
+  trace.stage = "state_lookup";
   const [f] =
     await db`delete from radar_flows where hash=${await digest(binding + ":" + state)} and expires>now() returning *`;
   if (!f) return fail(400, "state");
@@ -143,9 +147,10 @@ export async function callback(
   if (!(mail ? rules.integrations : rules.google) || !googleReady(env, mail))
     return fail(403, "disabled");
   const client_id = (mail ? env.GMAIL_CLIENT_ID : env.GOOGLE_CLIENT_ID)!;
-  const r = await fetch("https://oauth2.googleapis.com/token", {
+  trace.stage = "token_transport";
+  // request() uses manual redirect mode. Never forward the code or secret.
+  const r = await request("https://oauth2.googleapis.com/token", {
     method: "POST",
-    redirect: "error",
     body: new URLSearchParams({
       code,
       client_id,
@@ -157,22 +162,39 @@ export async function callback(
       code_verifier: f.verifier,
     }),
   });
-  if (!r.ok) return fail(401, "exchange");
+  if (r.status >= 300 && r.status < 400) return fail(401, "token_redirect");
+  if (!r.ok) {
+    const provider = (await r.json().catch(() => null)) as any;
+    switch (provider?.error) {
+      case "invalid_client":
+        return fail(401, "invalid_client");
+      case "invalid_grant":
+        return fail(401, "invalid_grant");
+      case "redirect_uri_mismatch":
+        return fail(401, "redirect_mismatch");
+      default:
+        return fail(401, "token_rejected");
+    }
+  }
+  trace.stage = "token_response";
   const data = (await r.json()) as any;
+  trace.stage = "id_token";
   const { payload: p } = await jwtVerify(data.id_token, keys, {
     algorithms: ["RS256"],
     issuer: ["https://accounts.google.com", "accounts.google.com"],
     audience: client_id,
     requiredClaims: ["exp", "iat", "sub", "nonce", "email"],
   });
+  if (p.nonce !== f.nonce) return fail(401, "nonce");
   if (
-    p.nonce !== f.nonce ||
     p.email_verified !== true ||
     typeof p.email !== "string" ||
+    typeof p.sub !== "string" ||
     !p.sub ||
     (p.azp && p.azp !== client_id)
   )
     return fail(401, "identity");
+  trace.stage = "account_lookup";
   const email = p.email.toLowerCase();
   const out = new Response(null, {
     status: 303,
@@ -187,11 +209,15 @@ export async function callback(
   if (mail) {
     if (!data.refresh_token || !data.scope?.split(" ").includes(scope))
       return fail(403, "consent");
+    trace.stage = "mailbox";
     const local = scopeDb(account.id);
     await local`insert into workspace.mailboxes(provider,cipher) values('gmail',${await vault(env, account.id, data.refresh_token)}) on conflict(tenant,provider) do update set cipher=excluded.cipher`;
   } else if (f.purpose === "link") {
     if (account.email !== email || account.google) return fail(403, "identity");
-    await db`update radar_accounts set google=${p.sub} where id=${account.id} and google is null`;
+    trace.stage = "link";
+    const linked =
+      await db`update radar_accounts set google=${p.sub} where id=${account.id} and google is null and not disabled returning id`;
+    if (!linked.length) return fail(403, "identity");
   } else {
     if (config.registration && email !== env.OWNER_EMAIL.toLowerCase())
       await db`insert into radar_accounts(subject,email,google) values(${"google:" + p.sub},${email},${p.sub}) on conflict do nothing`;
@@ -199,6 +225,7 @@ export async function callback(
       await db`select * from radar_accounts where google=${p.sub} and email=${email} and not disabled`;
     if (!a || !policy(config, a as Actor).google)
       return fail(403, "link_from_settings");
+    trace.stage = "session";
     const session = "g." + oauth.generateRandomState();
     await db`insert into radar_sessions(hash,account,expires) values(${await digest(session)},${a.id},now()+interval '1 hour')`;
     out.headers.append(
@@ -209,6 +236,70 @@ export async function callback(
     );
     f.account = a.id;
   }
-  await event(db, f.account, f.purpose + ".success");
+  trace.stage = "success";
   return out;
+}
+
+// Never log provider responses, request URLs, headers, exception messages or identities.
+export async function googleCallback(
+  req: Request,
+  db: DB,
+  env: Env,
+  config: any,
+  scopeDb: (id: string) => DB,
+) {
+  const id = crypto.randomUUID();
+  const trace = { stage: "callback" };
+  let outcome: string, response: Response | undefined;
+  try {
+    const result = await callback(req, db, env, config, scopeDb, trace);
+    if (result.status === 303) {
+      response = result;
+      outcome = "success";
+    } else {
+      const reason = ((await result.json()) as { error: string }).error;
+      outcome = reason === "link_from_settings" ? "link_required" : reason;
+    }
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    const allowed = [
+      "ERR_JWT_EXPIRED",
+      "ERR_JWT_CLAIM_VALIDATION_FAILED",
+      "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+      "ERR_JWKS_NO_MATCHING_KEY",
+      "ERR_JWKS_TIMEOUT",
+      "23505",
+      "42501",
+    ];
+    outcome =
+      typeof code === "string" && allowed.includes(code) ? code : "exception";
+  }
+  console.info(
+    JSON.stringify({
+      event: "oauth_callback",
+      correlationId: id,
+      stage: trace.stage,
+      outcome,
+    }),
+  );
+  await event(
+    db,
+    null,
+    "oauth." + trace.stage + "." + outcome,
+    "security",
+    id,
+  ).catch(() => console.error("oauth_audit_failed", id));
+  if (!response) {
+    const page = outcome === "link_required" ? "link" : "denied";
+    response = new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/#" + page + "?ref=" + id,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
+  response.headers.set("X-Request-ID", id);
+  return response;
 }

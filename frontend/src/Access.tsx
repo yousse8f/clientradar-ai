@@ -43,12 +43,10 @@ export function Theme() {
   );
 }
 export function Access({ api, t, lang, expired, refresh }: any) {
+  const [screen, query] = location.hash.slice(1).split("?");
+  const ref = new URLSearchParams(query).get("ref");
   const [mode, set] = useState(
-      expired
-        ? "expired"
-        : Object.hasOwn(titles, location.hash.slice(1))
-          ? location.hash.slice(1)
-          : "login",
+      expired ? "expired" : Object.hasOwn(titles, screen) ? screen : "login",
     ),
     [options, configure] = useState<any>(),
     [visible, show] = useState(false),
@@ -208,6 +206,15 @@ export function Access({ api, t, lang, expired, refresh }: any) {
               )}
             </p>
           )}
+          {["denied", "link"].includes(mode) &&
+            ref &&
+            /^[0-9a-f-]{36}$/.test(ref) && (
+              <p>
+                <small>
+                  {t("Support reference|رقم المتابعة")} <bdi>{ref}</bdi>
+                </small>
+              </p>
+            )}
           {primary && (
             <p>
               {mode === "login"

@@ -6,7 +6,7 @@ import { admin } from "./src/admin.ts";
 import { api } from "./src/index.ts";
 import { scoped, init, defaults, policy } from "./src/platform.ts";
 import { principal, auth, identify } from "./src/auth.ts";
-import { connectGoogle, callback } from "./src/google.ts";
+import { connectGoogle, callback, googleCallback } from "./src/google.ts";
 export async function acceptance(client, env) {
   const migration = readFileSync(new URL("saas.sql", import.meta.url), "utf8");
   await client.query("reset role");
@@ -334,19 +334,38 @@ export async function acceptance(client, env) {
       if (url.includes("certs"))
         return Response.json({ keys: [{ ...jwk, kid: "unit" }] });
       assert.equal(url, "https://oauth2.googleapis.com/token");
+      assert.equal(opt.redirect, "manual");
+      assert.equal(
+        opt.body.get("redirect_uri"),
+        "https://test/api/auth/callback",
+      );
+      assert.equal(opt.body.get("redirect_uri"), params.get("redirect_uri"));
+      if (bad === "redirect")
+        return new Response(null, {
+          status: 307,
+          headers: { Location: "https://example.invalid/" },
+        });
+      if (bad === "provider")
+        return Response.json(
+          {
+            error: "invalid_grant",
+            error_description: "secret fixture " + email,
+          },
+          { status: 400 },
+        );
       assert.equal(
         await calculatePKCECodeChallenge(opt.body.get("code_verifier")),
         params.get("code_challenge"),
       );
       const id_token = await new SignJWT({
-        nonce: bad ? "invalid" : params.get("nonce"),
+        nonce: bad === true ? "invalid" : params.get("nonce"),
         email,
-        email_verified: true,
+        email_verified: bad !== "unverified",
       })
         .setSubject("fixture-" + email)
         .setProtectedHeader({ alg: "RS256", kid: "unit" })
         .setIssuer("https://accounts.google.com")
-        .setAudience(params.get("client_id"))
+        .setAudience(bad === "audience" ? "other" : params.get("client_id"))
         .setIssuedAt()
         .setExpirationTime("5m")
         .sign(privateKey);
@@ -364,10 +383,54 @@ export async function acceptance(client, env) {
     );
     const complete = () =>
       callback(request, db, oauth, rules, (id) => scoped(db, id));
-    const result = await complete();
+    if (["provider", "redirect", "audience"].includes(bad)) {
+      const result = await googleCallback(request, db, oauth, rules, (id) =>
+        scoped(db, id),
+      );
+      const ref = result.headers.get("X-Request-ID");
+      assert.ok(ref);
+      assert.equal(result.headers.get("location"), "/#denied?ref=" + ref);
+      assert.equal(result.headers.has("set-cookie"), false);
+      const [entry] =
+        await db`select action,actor from radar_events where target=${ref}`;
+      assert.equal(entry.actor, null);
+      assert.equal(
+        entry.action,
+        "oauth." +
+          {
+            provider: "token_transport.invalid_grant",
+            redirect: "token_transport.token_redirect",
+            audience: "id_token.ERR_JWT_CLAIM_VALIDATION_FAILED",
+          }[bad],
+      );
+      return result;
+    }
+    const result =
+      !bad && purpose === "google" && email === "new@example.invalid"
+        ? await googleCallback(request, db, oauth, rules, (id) =>
+            scoped(db, id),
+          )
+        : await complete();
+    if (!bad && email === "new@example.invalid") {
+      assert.ok(result.headers.get("X-Request-ID"));
+      assert.equal(result.headers.get("location"), "/#connected");
+      assert.ok(
+        result.headers
+          .getSetCookie()
+          .some(
+            (v) =>
+              v.startsWith("__Host-radar=") &&
+              v.includes("HttpOnly; Secure; SameSite=Strict"),
+          ),
+      );
+    }
     assert.equal((await complete()).status, 400);
     return result;
   }
+  for (const reason of ["redirect", "provider", "audience"])
+    await flow("google", a.email, null, reason);
+  assert.equal((await flow("google", a.email, null, "unverified")).status, 401);
+  assert.equal((await flow("google", env.OWNER_EMAIL, null)).status, 403);
   assert.equal((await flow("google", a.email, null, true)).status, 401);
   assert.equal((await flow("google", a.email, null)).status, 403);
   assert.equal((await flow("link", b.email, a)).status, 403);
@@ -395,6 +458,7 @@ export async function acceptance(client, env) {
   assert.ok(!box.cipher.includes(fakeMail));
   globalThis.fetch = async (url, opts) => {
     assert.equal(url, "https://oauth2.googleapis.com/revoke");
+    assert.equal(opts.redirect, "manual");
     assert.equal(opts.body.get("token"), fakeMail);
     return Response.json({});
   };

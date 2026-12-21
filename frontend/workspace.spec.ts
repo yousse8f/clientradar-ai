@@ -111,7 +111,7 @@ test("Access, onboarding, reduced motion and Arabic on mobile", async ({
           : path === "summary"
             ? {
                 tenant: true,
-                personal: {...profile,name:profile.fullName},
+                personal: { ...profile, name: profile.fullName },
                 metrics: {},
                 system: {},
                 queue: [],
@@ -148,4 +148,24 @@ test("Access, onboarding, reduced motion and Arabic on mobile", async ({
   await expect(page.locator("article h1")).toHaveText("Example · Overview");
   await page.getByLabel("Logout").click();
   await expect(page.getByText("Welcome back")).toBeVisible();
+});
+
+test("OAuth failure shows only the correlation reference", async ({ page }) => {
+  const ref = crypto.randomUUID();
+  await page.route("**/api/**", (route) =>
+    route.fulfill({
+      status: route.request().url().endsWith("/summary") ? 401 : 200,
+      json: { google: true },
+    }),
+  );
+  await page.goto("http://127.0.0.1:4173/#denied?ref=" + ref);
+  await expect(page.locator("form h1")).toHaveText("Access denied");
+  await expect(page.locator("bdi")).toHaveText(ref);
+  await page.locator(".alternate").click();
+  await expect(page.locator("bdi")).toHaveCount(0);
+  await expect(page.locator(".google")).toBeVisible();
+  await page.goto("http://127.0.0.1:4173/#link?ref=" + ref);
+  await page.reload();
+  await expect(page.locator("form h1")).toHaveText("Link your account");
+  await expect(page.locator("bdi")).toHaveText(ref);
 });

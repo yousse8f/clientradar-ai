@@ -40,3 +40,15 @@ A new user starts with empty private evidence. Public listings and buyer counts 
 Create a private restore branch without compute. Verify the legacy schema and tenant count, apply edge/saas.sql with verified TLS as migration owner, and retain restricted Worker credentials. Provision secrets through Cloudflare. Run the isolated tests from TESTING.md and production asset build. Deploy using Wrangler with existing secrets and verify /ready, /api/auth/options, anonymous access rejection and Cron bindings. Enable signup only with both provider verification and platform controls in place. Recheck live sign-in, logout, linking and negative tests before expanding use.
 
 To roll back, close new membership in platform settings and Neon, disable scheduled intake and restore the previous Worker version. Do not drop tables or overwrite the database. Existing SaaS members will be unavailable on a single-owner release. Reconcile later writes before restoring any backup. The private rollback branch created for this change is rollback-before-saas-20261222.
+
+## Google callback troubleshooting
+
+The Worker pins compatibility date 2026-09-01. The Fetch redirect mode error is unavailable on this date. Use the existing bounded request helper with manual redirects for token exchange and revocation. Reject every non-2xx response and never forward an authorization code, verifier or client credentials to a redirect destination. See [Cloudflare's fetchRedirectError gate](https://github.com/cloudflare/workerd/blob/main/src/workerd/io/compatibility-date.capnp).
+
+Each handled callback receives a random X-Request-ID. The failure and linking pages show this support reference. Match it to target in the security event list or to correlationId in a filtered Worker console stream. Keep request URLs, headers, provider payloads, exception text and personal identifiers out of diagnostic exports. Credentials and codes must stay private.
+
+- callback or state_lookup indicates missing browser binding, provider cancellation or an expired or consumed flow. Start a new sign-in in the same browser.
+- token_transport distinguishes invalid_grant, invalid_client, redirect_mismatch, redirects and transport exceptions. Recheck the web client and exact production redirect before making configuration changes.
+- id_token includes issuer, audience, signature, nonce and verification checks. Never relax validation to accept a failed token.
+- account_lookup with link_required means automatic admission was refused. Use an existing verified account session and explicit linking. A suspended account requires a separate administrative review.
+- link, mailbox and session distinguish persistence failures. SQL codes 23505 and 42501 indicate a uniqueness conflict and insufficient privileges respectively. Never manually join accounts by email alone.
