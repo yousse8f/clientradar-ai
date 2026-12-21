@@ -9,7 +9,7 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*", "/health", "/ready"],
   },
-  "triggers": { "crons": ["0 * * * *"] },
+  "triggers": { "crons": ["0 * * * *", "1 * * * *", "2 * * * *"] },
   "ratelimits": [
     {
       "name": "AUTH_LIMIT",

@@ -78,7 +78,8 @@ export async function scan(db: DB, j: any) {
       scope: "ACTIVE",
     }),
   });
-  if (!r.ok || Number(r.headers.get("content-length")) > 2500000) throw Error();
+  if (!r.ok) throw Error("HTTP " + r.status);
+  if (Number(r.headers.get("content-length")) > 2500000) throw Error();
   const { notices } = (await r.json()) as any;
   if (!Array.isArray(notices) || notices.length > 50) throw Error();
   const hits = notices
@@ -98,4 +99,18 @@ saved as (insert into radar_tenders(notice,buyer,country,title,deadline,publishe
  on conflict(notice) do update set checked=now(),analysis=case when radar_tenders.excerpt=excluded.excerpt then radar_tenders.analysis end,deadline=excluded.deadline,excerpt=excluded.excerpt returning (xmax=0) fresh),
 counts as (select count(*) filter(where fresh) added from saved)
 update radar_queue set state='complete',result=jsonb_build_object('received',${notices.length}::int,'eligible',${hits.length}::int,'added',counts.added,'duplicates',${hits.length}::int-counts.added) from counts where id in(select id from active)`;
+}
+
+// Never promote an interpretation lacking a supporting phrase in the selected passage.
+export function supportedScope(scope: string, quote: string) {
+  const supported: Record<string, RegExp> = {
+    development:
+      /develop|d�velopp|desenvolv|entwickl|programmi|software creation|cod(e|ing)/i,
+    infrastructure:
+      /infrastr|devops|cloud|hosting|kubernetes|server|container|network/i,
+    consulting: /consult|conseil|beratung|advisory|consultoria/i,
+  };
+  return Object.hasOwn(supported, scope) && supported[scope].test(quote)
+    ? scope
+    : "unknown";
 }

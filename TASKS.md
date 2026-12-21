@@ -45,3 +45,6 @@
 - [ ] Complete live owner OTP, reset and dashboard acceptance. Verify scheduled completion, quota behavior and recovery at scale. Test restore into an isolated branch.
 - [ ] Provision a verified free Groq key if available. Resolve GitHub runner access before enabling release CI. Do not run application discovery on Actions.
 - [ ] Validate genuine freelance feeds, supplier eligibility, verified professional contacts, full localization and multi-user isolation before expanding access. Keep registration off.
+
+- [x] Confirm provider-scheduled board runs, unattended TED retry and actual Workers AI binding inference. Verify unsupported scope is shown as unknown.
+- [ ] Measure split-stage CPU on subsequent scheduled cycles. Confirm owner login before retiring the previous deployment.

@@ -41,4 +41,5 @@ ALTER TABLE radar_tenders ADD COLUMN IF NOT EXISTS due date;
 ALTER TABLE radar_usage ADD COLUMN IF NOT EXISTS notice text;
 CREATE UNIQUE INDEX IF NOT EXISTS radar_ted_slot ON radar_queue(slot) WHERE source IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS radar_ted_active ON radar_queue((1)) WHERE source IS NULL AND state IN ('queued','running','paused');
+ALTER TABLE radar_usage ADD COLUMN IF NOT EXISTS failure text;
 COMMIT;

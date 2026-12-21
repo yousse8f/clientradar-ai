@@ -1,3 +1,4 @@
+import { supportedScope } from "./tenders.ts";
 import { neon } from "@neondatabase/serverless";
 import { auth, owner } from "./auth.ts";
 import { discover, enqueue, qualify, rescore } from "./jobs.ts";
@@ -29,6 +30,39 @@ function json(data: unknown, status = 200) {
     },
   });
 }
+// Attribute only complete employer statements from a published listing.
+export function research(rows: Record<string, any>[]) {
+  return rows.map(({ publication, ...company }) => {
+    if (company.description || !publication?.body || !company.name)
+      return company;
+    const escaped = company.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sentence = publication.body.match(
+      new RegExp(
+        "(?:^|\\s)(" +
+          escaped +
+          "(?:, [^,.]{3,65},)? (?:is|provides|builds|offers|develops|operates|enables) [^.!?@]{15,340}[.!?])(?:\\s|$)",
+        "i",
+      ),
+    )?.[1];
+    if (!sentence) return company;
+    return {
+      ...company,
+      description: sentence,
+      source: publication.url,
+      collected: publication.created,
+    };
+  });
+}
+function publicTenders(rows: Record<string, any>[]) {
+  return rows.map((row) => {
+    if (row.analysis)
+      row.analysis.scope = supportedScope(
+        row.analysis.scope,
+        row.analysis.quote,
+      );
+    return row;
+  });
+}
 export async function api(
   req: Request,
   db: DB,
@@ -54,13 +88,16 @@ count(*) filter(where fit->>'confidence'='Documented')::int documented,
 count(*) filter(where analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category in ('request','freelance'))::int leads,
 count(*) filter(where analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category='job')::int jobs
 from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control)`;
-      const [system] =
-        await db`select *, (select count(*) from radar_usage where started>now()-interval '24 hours')::int calls,(select count(*) from radar_usage where status='error' and started>now()-interval '24 hours')::int errors,(select sum(tokens) from radar_usage where started>now()-interval '24 hours') tokens,
-(select remaining from radar_usage order by id desc limit 1) remaining from radar_control`;
+      const [system] = await db`select *,
+(select count(*)::int from radar_queue where slot>now()-interval '24 hours') slots,
+(select count(*)::int from radar_queue where slot>now()-interval '24 hours' and state='failed') failed,
+(select round(100.0*sum((result->>'duplicates')::int)/nullif(sum((result->>'eligible')::int),0),1) from radar_queue where slot>now()-interval '24 hours' and result?'eligible') duplicate_percent,
+(select count(*) from radar_usage where started>now()-interval '24 hours')::int calls,(select count(*) from radar_usage where status='error' and started>now()-interval '24 hours')::int errors,(select sum(tokens) from radar_usage where started>now()-interval '24 hours') tokens,
+(select failure from radar_usage order by id desc limit 1) failure,(select remaining from radar_usage order by id desc limit 1) remaining from radar_control`;
       const queue =
         await db`select q.*,coalesce(s.board,'EU � TED') board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
       const sources =
-        await db`select board,checked,error from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
+        await db`select board,checked from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
       return json({
         metrics,
         system,
@@ -77,15 +114,21 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
       search = "%" + (arg.get("q") || "").slice(0, 90) + "%";
     if (route === "tenders")
       return json(
-        await db`select * from (select distinct on(lower(buyer)) notice id,buyer name,country,title,deadline::text,published::text,site website,excerpt,checked,analysis,note,due::text from radar_tenders where deadline>current_date and checked>now()-interval '7 days' and (buyer ilike ${search} or title ilike ${search} or excerpt ilike ${search}) order by lower(buyer),published desc,notice desc) t order by deadline,id limit 13 offset ${offset}`,
+        publicTenders(
+          await db`select * from (select distinct on(lower(buyer)) notice id,buyer name,country,title,deadline::text,published::text,site website,excerpt,checked,analysis,note,due::text from radar_tenders where deadline>current_date and checked>now()-interval '7 days' and (buyer ilike ${search} or title ilike ${search} or excerpt ilike ${search}) order by lower(buyer),published desc,notice desc) t order by deadline,id limit 13 offset ${offset}`,
+        ),
       );
     if (route === "tracked")
       return json(
-        await db`select notice id,buyer name,country,title,deadline::text,published::text,site website,excerpt,checked,analysis,note,due::text from radar_tenders where (note is not null or due is not null) and (buyer ilike ${search} or title ilike ${search}) order by due nulls last,notice limit 13 offset ${offset}`,
+        publicTenders(
+          await db`select notice id,buyer name,country,title,deadline::text,published::text,site website,excerpt,checked,analysis,note,due::text from radar_tenders where (note is not null or due is not null) and (buyer ilike ${search} or title ilike ${search}) order by due nulls last,notice limit 13 offset ${offset}`,
+        ),
       );
     if (route === "prospects")
       return json(
-        await db`select c.id,c.name,c.website,c.facts->>'description' description,c.facts->>'source' source,
+        research(
+          await db`select c.id,c.name,c.website,
+(select json_build_object('body',left(e.body,1500),'url',e.url,'created',e.created) from opportunities latest join evidence e on e.opportunity=latest.id where latest.company=c.id and latest.listed=1 order by latest.id desc,e.id desc limit 1) publication,c.facts->>'description' description,c.facts->>'source' source,
 c.facts->>'industry' industry,c.facts->>'country' country,signals.checked,signals.listings
 from companies c cross join lateral (
 select max(seen) checked,json_agg(snapshot) listings from (
@@ -97,12 +140,16 @@ select max(seen) checked,json_agg(snapshot) listings from (
  order by (fit->>'score')::int desc,seen desc,id desc limit 2
 ) snapshot) signals where signals.checked is not null and (name ilike ${search} or domain ilike ${search})
 order by c.name,c.id limit 13 offset ${offset}`,
+        ),
       );
     if (route === "companies")
       return json(
-        await db`select c.id,c.name,c.website,c.checked,c.facts->>'country' country,c.facts->>'industry' industry,c.facts->>'description' description,c.facts->>'source' source,c.facts->>'collected' collected,
+        research(
+          await db`select c.id,c.name,c.website,
+(select json_build_object('body',left(e.body,1500),'url',e.url,'created',e.created) from opportunities latest join evidence e on e.opportunity=latest.id where latest.company=c.id and latest.listed=1 order by latest.id desc,e.id desc limit 1) publication,c.checked,c.facts->>'country' country,c.facts->>'industry' industry,c.facts->>'description' description,c.facts->>'source' source,c.facts->>'collected' collected,
 (select json_agg(x) from (select channel,url,status,checked from contacts where company=c.id order by (channel=url),id desc limit 4)x) channels
  ,(select json_agg(a) from (select title,url,seen from opportunities where company=c.id and listed=1 order by id desc limit 3)a) listings from companies c where name ilike ${search} or domain ilike ${search} order by c.name,id limit 13 offset ${offset}`,
+        ),
       );
     if (route === "list") {
       const view = arg.get("view") || "all",
@@ -278,15 +325,24 @@ export default {
       return json(null, 503);
     }
   },
-  async scheduled(_: ScheduledController, env: Env) {
+  async scheduled(event: ScheduledController, env: Env) {
     if (!env.DATABASE_URL) return;
     const db = connect(env);
     const [safe] =
       await db`update radar_control set heartbeat=now() where (select count(*) from users)=1 and exists(select from profiles where owner=1) returning singleton`;
     if (!safe) return;
-    await enqueue(db, false);
-    await discover(db);
-    await rescore(db);
-    await qualify(db, env);
+    // Separate CPU budgets, within the same Neon wake window.
+    switch (event.cron) {
+      case "0 * * * *":
+        await enqueue(db, false);
+        await discover(db);
+        break;
+      case "1 * * * *":
+        await rescore(db);
+        break;
+      case "2 * * * *":
+        await qualify(db, env);
+        break;
+    }
   },
 };

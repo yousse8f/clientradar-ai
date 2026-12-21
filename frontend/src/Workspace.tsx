@@ -78,6 +78,11 @@ const labels: Record<string, string> = {
   "Check eligibility": "تحقق من الأهلية",
   "Requirements unknown": "متطلبات غير معروفة",
   "No supporting project": "لا يوجد مشروع داعم",
+  "Check leadership": "تحقق من الخبرة القيادية",
+  "Check seniority": "تحقق من مستوى الخبرة",
+  "Check other requirements": "تحقق من المتطلبات الأخرى",
+  "Research only": "للبحث فقط",
+  "Work preference": "تفضيلات العمل",
   "Check experience": "تحقق من الخبرة",
   Limited: "محدود",
   Documented: "موثق",
@@ -276,6 +281,17 @@ export function Workspace() {
       wait(false);
     }
   }
+  useEffect(() => {
+    if (
+      ![1, 9].includes(page) ||
+      !data?.queue?.some((j: any) => j.state === "running")
+    )
+      return;
+    const timer = setTimeout(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [page, data]);
   const alert = (
     <>
       {error && <p role="alert">{error}</p>}
@@ -535,11 +551,22 @@ export function Workspace() {
               </section>
               {stats([
                 ["AI calls / 24h|طلبات الذكاء", s.calls + " / 12"],
-                ["Tokens|الرموز", s.tokens],
+                ["Reported tokens|الرموز المسجلة", s.tokens],
+                ["Intake / 24h|مهام اليوم", s.slots + " / 24"],
+                [
+                  "Duplicates / 24h|نسبة التكرار",
+                  s.duplicate_percent == null ? "—" : s.duplicate_percent + "%",
+                ],
+                ["Failed jobs / 24h|المهام الفاشلة", s.failed],
                 ["AI errors|أخطاء الذكاء", s.errors],
                 ["Provider remaining|المتبقي لدى المزود", s.remaining],
               ])}
               <section>
+                {s.failure && (
+                  <p role="alert">
+                    {t("Last AI error|آخر خطأ")} · {s.failure}
+                  </p>
+                )}
                 <h2>{t("Recent runs|آخر المهام")}</h2>
                 {!queue.length && t("Queue empty|لا توجد مهام")}
                 {queue.map((j: any) => (
@@ -548,7 +575,8 @@ export function Workspace() {
                     <small>
                       {date(j.slot)} · {j.attempt}/3
                     </small>
-                    {j.result && (
+                    {j.result?.error && <span>{j.result.error}</span>}
+                    {j.result && !j.result.error && (
                       <span>
                         {j.result.received} {t("received|مستلمة")} ·{" "}
                         {j.result.added} {t("new|جديدة")} ·{" "}

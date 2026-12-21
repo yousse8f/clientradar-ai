@@ -53,6 +53,15 @@ const stack = [
   "Jenkins",
   "Salesforce",
   "SAP",
+  "Drupal",
+  "COBOL",
+  "Oracle",
+  "Bash",
+  "PowerShell",
+  "Helm",
+  "Puppet",
+  "Symfony",
+  "WordPress",
 ];
 export function skills(text: string) {
   const words = text
@@ -113,7 +122,7 @@ export function match(
         .split(/[\n;]|\. /)
         .filter(
           (x) =>
-            /\b(must|required|proficien\w*|experience (?:with|in)|strong knowledge|expertise in)\b/i.test(
+            /\b(must|required|mandatory|essential|proficien\w*|experience (?:with|in)|strong knowledge|expertise in)\b/i.test(
               x,
             ) &&
             !/\b(optional|preferred|bonus|nice to have|not required)\b/i.test(
@@ -159,16 +168,32 @@ export function match(
   if (!projects.length) reasons.push("No supporting project");
   if (
     !/\b(worldwide|globally remote|anywhere in the world|remote anywhere)\b/i.test(
-      location + " " + body,
+      location ||
+        body.match(
+          /(?:work|remote|hire|hiring).{0,40}(?:worldwide|anywhere in the world)/i,
+        )?.[0] ||
+        "",
     ) ||
     /\bonly\b|resid|must be based|authorization|hybrid|on.site|remote\s*[-,( ]+(?:US|EU|UK|Canada|EMEA|APAC|Americas)\b/i.test(
       location + " " + body,
     )
   )
     reasons.push("Check eligibility");
-  const years = Number(
-    text.match(/(\d+)\+? years?/i)?.[1] || (/\bsenior\b/i.test(title) ? 5 : 0),
+  const years = Math.max(
+    0,
+    ...Array.from(
+      text.matchAll(
+        /\b(\d{1,2})\+? years?(?: of)?(?: relevant| professional| hands.on| commercial| industry| software| engineering| development)* experience/gi,
+      ),
+      (m) => Number(m[1]),
+    ),
   );
+  if (
+    /\bsenior\b/i.test(title) &&
+    !years &&
+    !/\b(senior|staff|lead|principal)\b/i.test(p.title || "")
+  )
+    reasons.push("Check seniority");
   if (years && (!p.years || p.years < years)) reasons.push("Check experience");
   if (
     (p.employment && !p.employment.split(",").includes(kind)) ||
@@ -203,6 +228,8 @@ export function match(
       w.industry?.length > 3 &&
       body.toLowerCase().includes(w.industry.toLowerCase()),
   );
+  if (!years && /\b\d+\+? years?\b/i.test(text))
+    reasons.push("Check experience");
   const score =
     !target(title) || !have.length
       ? 0

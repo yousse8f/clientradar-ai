@@ -1,16 +1,85 @@
+import { supportedScope } from "./src/tenders.ts";
+assert.equal(
+  supportedScope("infrastructure", "We would like developers"),
+  "unknown",
+);
+assert.equal(
+  supportedScope("development", "We would like developers"),
+  "development",
+);
 import assert from "node:assert/strict";
 import { match } from "./src/match.ts";
 import { validate, discover, enqueue, qualify } from "./src/jobs.ts";
-import worker, { api } from "./src/index.ts";
+import worker, { api, research } from "./src/index.ts";
 import pg from "pg";
 import { readFileSync } from "node:fs";
 import { owner, auth } from "./src/auth.ts";
+assert.equal(
+  research([
+    {
+      name: "A+B",
+      publication: {
+        body: "Here A+B is a software services company.",
+        url: "https://example.invalid",
+      },
+    },
+  ])[0].description,
+  "A+B is a software services company.",
+);
+assert(
+  !research([
+    {
+      name: "Demo",
+      publication: { body: "Other is a software services company." },
+    },
+  ])[0].description,
+);
 const fixture = {
   OWNER_EMAIL: "owner@example.invalid",
   OWNER_ID: "a",
   AUTH_URL: "https://example.invalid",
 };
 const before = globalThis.fetch;
+const project = {
+  work: [
+    {
+      name: "project",
+      responsibilities: "Python",
+      technologies: "Python",
+      evidence: "work sample",
+    },
+  ],
+};
+assert.equal(
+  match(
+    "Backend Engineer",
+    "US",
+    "Customers worldwide. Python required",
+    "job",
+    project,
+  ).decision,
+  "Review",
+);
+assert.equal(
+  match(
+    "Senior Backend Engineer",
+    "Worldwide",
+    "Python required",
+    "job",
+    project,
+  ).decision,
+  "Review",
+);
+assert.equal(
+  match(
+    "Backend Engineer",
+    "Worldwide",
+    "Python and COBOL mandatory",
+    "job",
+    project,
+  ).decision,
+  "Review",
+);
 let user = { id: "a", email: fixture.OWNER_EMAIL, emailVerified: true };
 globalThis.fetch = async () =>
   Response.json(
