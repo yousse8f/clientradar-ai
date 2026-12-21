@@ -48,3 +48,12 @@
 
 - [x] Confirm provider-scheduled board runs, unattended TED retry and actual Workers AI binding inference. Verify unsupported scope is shown as unknown.
 - [ ] Measure split-stage CPU on subsequent scheduled cycles. Confirm owner login before retiring the previous deployment.
+
+
+## SaaS release · 2026-12-22
+- [x] Inspect origin and live architecture, retain legacy owner, create compute-free rollback branch, migrate and verify Worker readiness.
+- [x] Add verified email flows, Google identity callback, separate Gmail consent, encrypted token storage, onboarding, bilingual UI and per-account workspaces.
+- [x] Run isolated PostgreSQL authorization, permission, audit, signed provider fixture and browser tests. Publish v1 contract, client, collection and local documentation viewer.
+- [x] Deploy frontend, Worker and three triggers. Verify live public UI, signup availability, Google redirect, RTL and anonymous access controls.
+- [ ] Complete actual Google consent, callback and owner link through a real browser. Verify live email delivery, password recovery, login, logout, private accounts and authorized admin access. Never share OTPs or secrets.
+- [ ] Configure separate Gmail credentials and validate consent/revocation. Test the developer's eventual admin origin. Review source coverage, free tier at scale, retention, backup restore, localization and accessibility. No automated outreach or paid activation.
