@@ -91,3 +91,61 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
   ).toBeLessThanOrEqual(375);
   expect(errors).toEqual([]);
 });
+
+test("Access, onboarding, reduced motion and Arabic on mobile", async ({
+  page,
+}) => {
+  let signed = false,
+    profile: any = {};
+  await page.route("**/api/**", async (route) => {
+    const r = route.request(),
+      path = new URL(r.url()).pathname.slice(5);
+    if (path === "auth/login") signed = true;
+    if (path === "details") profile = r.postDataJSON();
+    if (path === "auth/logout") signed = false;
+    await route.fulfill({
+      status: path === "summary" && !signed ? 401 : 200,
+      json:
+        path === "auth/options"
+          ? { registration: true, google: true }
+          : path === "summary"
+            ? {
+                tenant: true,
+                personal: {...profile,name:profile.fullName},
+                metrics: {},
+                system: {},
+                queue: [],
+                sources: [],
+              }
+            : path === "profile"
+              ? profile
+              : true,
+    });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await page.goto("http://127.0.0.1:4173");
+  await expect(page.locator(".google")).toBeVisible();
+  await expect(page.locator(".sweep")).toHaveCSS("animation-name", "none");
+  await page.screenshot({ path: "test-results/login.png" });
+  await page.getByText("Create account", { exact: true }).click();
+  await expect(page.getByText("Create your account")).toBeVisible();
+  await page.screenshot({ path: "test-results/register.png" });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByText("العربية").click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+  await page.screenshot({ path: "test-results/arabic.png", fullPage: true });
+  await page.getByText("English").click();
+  await page.locator(".alternate").click();
+  await page.getByLabel("Email address").fill("test@example.invalid");
+  await page.locator("input[name=password]").fill(crypto.randomUUID());
+  await page.locator(".primary").click();
+  await page.getByLabel("Full name").fill("Example");
+  await page.getByText("Save profile").click();
+  await expect(page.locator("article h1")).toHaveText("Example · Overview");
+  await page.getByLabel("Logout").click();
+  await expect(page.getByText("Welcome back")).toBeVisible();
+});

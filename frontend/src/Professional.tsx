@@ -1,5 +1,11 @@
 import { useState } from "react";
 const personal = {
+  fullName: "Full name|الاسم الكامل",
+  experience: "Experience level|مستوى الخبرة",
+  markets: "Preferred markets|الأسواق",
+  links: "Portfolio links|روابط الأعمال",
+  github: "GitHub|جيت هب",
+  interests: "Professional interests|الاهتمامات",
   title: "Professional title|المسمى الوظيفي",
   specialization: "Specialization|التخصص",
   years: "Years of experience|سنوات الخبرة",

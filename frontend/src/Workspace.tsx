@@ -1,3 +1,4 @@
+import { Access, Theme, Onboard, Notebook } from "./Access";
 import { useState, useEffect } from "react";
 import {
   LayoutDashboard,
@@ -158,7 +159,8 @@ export function Workspace() {
     [offset, move] = useState(0),
     [state, filter] = useState(""),
     [subset, choose] = useState(""),
-    [mode, login] = useState("code");
+    [expired, expire] = useState(false),
+    [compact, collapse] = useState(false);
   const t = (v: string) => v.split("|")[ar ? 1 : 0] || v,
     tr = (v: string) => (ar ? labels[v] || v : v);
   const refresh = () => tick((i) => i + 1);
@@ -205,6 +207,7 @@ export function Workspace() {
   const failure = (e: any) => {
     const code = e.message;
     if (code === "401") {
+      if (data) expire(true);
       set(null);
       list(undefined);
     }
@@ -251,25 +254,21 @@ export function Workspace() {
       clearTimeout(timer);
     };
   }, [path, reload]);
-  async function act(route: string, b: any, next?: string) {
+  async function act(route: string, b: any) {
     wait(true);
     warn("");
     say("");
     try {
-      await api(route, b);
-      if (next) {
-        login(next);
-        say(
-          t(
-            next === "login"
-              ? "Password updated. Sign in.|تم تحديث كلمة المرور"
-              : "Code requested. Check your inbox.|تم طلب الرمز. تحقق من البريد",
-          ),
-        );
-      } else if (route === "auth/logout") {
+      const response = await api(route, b);
+      if (response?.url) {
+        location.assign(response.url);
+        return;
+      }
+      if (route === "auth/logout") {
         set(null);
         list(undefined);
-        login("code");
+        expire(false);
+        history.replaceState(null, "", "/");
         go(0);
       } else {
         say(t("Saved|تم الحفظ"));
@@ -295,118 +294,48 @@ export function Workspace() {
   const alert = (
     <>
       {error && <p role="alert">{error}</p>}
-      {msg && <p role="status">{msg}</p>}
+      {msg && (
+        <p className="toast" role="status">
+          {msg}
+        </p>
+      )}
     </>
   );
+  useEffect(() => {
+    if (!msg) return;
+    const timer = setTimeout(() => say(""), 4000);
+    return () => clearTimeout(timer);
+  }, [msg]);
+  if (data === undefined)
+    return (
+      <main className="loading">
+        {error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button onClick={refresh}>{t("Retry|إعادة المحاولة")}</button>
+          </>
+        ) : (
+          <Radar className="spin" size={42} />
+        )}
+      </main>
+    );
   if (!data)
     return (
-      <div className="shell v3 entry">
-        <div>
-          <div className="row">
-            <Radar color="#087561" size={32} />
-            <h1>ClientRadar AI</h1>
-            {lang}
-          </div>
-          {data === undefined ? (
-            <section>
-              {alert}
-              <button onClick={refresh}>
-                {t("Connect to workspace|الاتصال بمساحة العمل")}
-              </button>
-            </section>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(
-                  "auth/" + mode,
-                  Object.fromEntries(new FormData(e.currentTarget)),
-                  (
-                    { code: "verify", recovery: "reset", reset: "login" } as any
-                  )[mode],
-                );
-              }}
-            >
-              <h2>{t("Owner sign-in|دخول المالك")}</h2>
-              <label>
-                {t("Email|البريد الإلكتروني")}
-                <input
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                />
-              </label>
-              {["verify", "reset"].includes(mode) && (
-                <label>
-                  {t("Email code|رمز البريد")}
-                  <input name="otp" autoComplete="one-time-code" required />
-                </label>
-              )}
-              {["login", "reset"].includes(mode) && (
-                <label>
-                  {t("Password|كلمة المرور")}
-                  <input
-                    type="password"
-                    name="password"
-                    minLength={8}
-                    autoComplete={
-                      mode === "reset" ? "new-password" : "current-password"
-                    }
-                    required
-                  />
-                </label>
-              )}
-              <button disabled={busy} className="primary">
-                {t(
-                  (
-                    {
-                      code: "Send sign-in code|إرسال رمز الدخول",
-                      verify: "Verify & sign in|تحقق وادخل",
-                      login: "Sign in|دخول",
-                      recovery: "Request reset code|طلب رمز التغيير",
-                      reset: "Set new password|تعيين كلمة المرور",
-                    } as any
-                  )[mode],
-                )}
-              </button>
-              {alert}
-              <div className="row mt-5">
-                {["code", "login", "recovery"].map(
-                  (m, i) =>
-                    m !== mode && (
-                      <button
-                        type="button"
-                        className="link"
-                        key={m}
-                        onClick={() => {
-                          login(m);
-                          warn("");
-                          say("");
-                        }}
-                      >
-                        {t(
-                          [
-                            "Email code|رمز البريد",
-                            "Use password|كلمة المرور",
-                            "Forgot password?|نسيت كلمة المرور؟",
-                          ][i],
-                        )}
-                      </button>
-                    ),
-                )}
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
+      <Access api={api} t={t} lang={lang} expired={expired} refresh={refresh} />
     );
+  if (data.tenant && !data.personal?.onboarded)
+    return <Onboard api={api} t={t} done={refresh} />;
   const { metrics: m, system: s, queue, sources } = data;
   const ctrl = (b: any) =>
     act("control", { enabled: s.enabled, ai: s.ai, ...b });
   const next = new Date();
   next.setUTCMinutes(0, 0, 0);
-  while (+next <= Date.now() || ![1, 7, 13, 19].includes(next.getUTCHours()))
+  while (
+    +next <= Date.now() ||
+    !(
+      data.features?.hours?.length ? data.features.hours : [1, 7, 13, 19]
+    ).includes(next.getUTCHours())
+  )
     next.setUTCHours(next.getUTCHours() + 1);
   const run = (
     <button disabled={busy} className="primary" onClick={() => act("run", {})}>
@@ -425,11 +354,15 @@ export function Workspace() {
     </div>
   );
   return (
-    <div className={"shell v3 " + (menu ? "shown" : "")}>
+    <div
+      className={
+        "shell v3 " + (compact ? "compact " : "") + (menu ? "shown" : "")
+      }
+    >
       <aside>
         <div className="brand">
           <Radar />
-          ClientRadar AI
+          <span>ClientRadar AI</span>
         </div>
         {pages.map((name, i) => {
           const Icon = icons[i];
@@ -447,11 +380,13 @@ export function Workspace() {
                 </small>
               )}
               <button
+                aria-label={t(name)}
+                title={t(name)}
                 className={page === i ? "active" : ""}
                 onClick={() => go(i)}
               >
                 <Icon size={17} />
-                {t(name)}
+                <span>{t(name)}</span>
               </button>
             </div>
           );
@@ -466,7 +401,15 @@ export function Workspace() {
           >
             <Menu />
           </button>
-          <span style={{ flex: 1 }}>ClientRadar / V3</span>
+          <button
+            className="collapseNav"
+            aria-label="Sidebar"
+            onClick={() => collapse(!compact)}
+          >
+            <Menu size={17} />
+          </button>
+          <span style={{ flex: 1 }}>{t("Workspace|مساحة العمل")}</span>
+          <Theme />
           {lang}
           <button aria-label="Refresh" onClick={refresh}>
             <RefreshCw size={16} />
@@ -475,8 +418,17 @@ export function Workspace() {
             <LogOut size={16} />
           </button>
         </header>
-        <article>
-          <h1>{t(pages[page])}</h1>
+        <article key={page}>
+          {data.features?.announcement && (
+            <blockquote>{data.features.announcement}</blockquote>
+          )}
+          <h1>
+            {page === 0 && data.personal?.name
+              ? data.personal.name + " · "
+              : ""}
+            {t(pages[page])}
+          </h1>
+          {page === 7 && <Notebook api={api} t={t} refresh={refresh} />}
           {alert}
           {page === 0 && (
             <>
@@ -501,6 +453,37 @@ export function Workspace() {
                 ["Tender buyers|جهات الشراء", m.tenders],
                 ["Listings|الفرص", m.records],
               ])}
+              {data.personal && (
+                <div className="ledger">
+                  {[
+                    ["startups", "Startups|شركات ناشئة"],
+                    ["saved", "Saved companies|شركات محفوظة"],
+                    ["cvs", "CV versions|السير الذاتية"],
+                    ["projects", "Projects|المشاريع"],
+                    ["drafts", "Drafts|المسودات"],
+                    ["replies", "Replied in CRM|ردود مسجلة"],
+                    ["applications", "Applications|طلبات"],
+                    ["upcoming", "Follow-ups|متابعات"],
+                  ].map(([k, v]) => (
+                    <div key={k}>
+                      {t(v)}
+                      <b>{data.personal[k]}</b>
+                    </div>
+                  ))}
+                  <div>
+                    {t("AI calls · 24h|طلبات الذكاء")}
+                    <b>{s.calls}</b>
+                  </div>
+                  <div>
+                    {t("Discovery · 24h|اكتشاف")}
+                    <b>{s.slots}</b>
+                  </div>
+                  <div>
+                    {t("Sent emails|البريد المرسل")}
+                    <b>{t("Not tracked|غير متتبع")}</b>
+                  </div>
+                </div>
+              )}
               <section>
                 <h2>
                   {t("Evidence coverage|تغطية الأدلة")} · {m.documented} /{" "}
@@ -550,9 +533,15 @@ export function Workspace() {
                 </p>
               </section>
               {stats([
-                ["AI calls / 24h|طلبات الذكاء", s.calls + " / 12"],
+                [
+                  "AI calls / 24h|طلبات الذكاء",
+                  s.calls + " / " + (data.features?.aiLimit ?? 12),
+                ],
                 ["Reported tokens|الرموز المسجلة", s.tokens],
-                ["Intake / 24h|مهام اليوم", s.slots + " / 24"],
+                [
+                  "Intake / 24h|مهام اليوم",
+                  s.slots + " / " + (data.features?.discoveryLimit ?? 24),
+                ],
                 [
                   "Duplicates / 24h|نسبة التكرار",
                   s.duplicate_percent == null ? "—" : s.duplicate_percent + "%",
@@ -636,9 +625,44 @@ export function Workspace() {
               <h2>{data.email}</h2>
               <p>
                 {t(
-                  "Owner • private workspace • registration disabled|المالك • مساحة خاصة • التسجيل مغلق",
+                  "Sign in again before changing connected accounts. Gmail uses mailbox metadata only.|سجل دخولك مجددًا قبل تغيير الحسابات المتصلة. نطلب بيانات الرسائل الوصفية فقط.",
                 )}
               </p>
+              <div className="row">
+                <button onClick={() => act("auth/logout", {})}>
+                  {t("Sign out to recover password|اخرج لاسترداد كلمة المرور")}
+                </button>
+                <button
+                  disabled={(!data.features?.google && !data.linked) || busy}
+                  onClick={() =>
+                    act(data.linked ? "auth/unlink" : "auth/link", {})
+                  }
+                >
+                  {t(
+                    data.linked
+                      ? "Unlink Google|إلغاء ربط جوجل"
+                      : "Link Google|ربط جوجل",
+                  )}
+                </button>
+                <button
+                  disabled={
+                    (!data.features?.integrations && !data.personal?.gmail) ||
+                    busy
+                  }
+                  onClick={() =>
+                    act(
+                      data.personal?.gmail ? "auth/disconnect" : "auth/gmail",
+                      {},
+                    )
+                  }
+                >
+                  {t(
+                    data.personal?.gmail
+                      ? "Revoke Gmail|إلغاء الوصول للبريد"
+                      : "Connect Gmail|ربط البريد",
+                  )}
+                </button>
+              </div>
               <h2>{data.provider}</h2>
               <p>
                 {t(
@@ -650,7 +674,9 @@ export function Workspace() {
               </button>
             </section>
           )}
-          {path && !rows && <p>{t("Loading…|جار التحميل")}</p>}
+          {path && !rows && (
+            <p className="skeleton">{t("Loading…|جار التحميل")}</p>
+          )}
           {(page === 5 || page === 6) && rows && (
             <Professional
               key={page}
