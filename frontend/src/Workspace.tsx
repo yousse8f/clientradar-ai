@@ -328,6 +328,21 @@ export function Workspace() {
   const { metrics: m, system: s, queue, sources } = data;
   const ctrl = (b: any) =>
     act("control", { enabled: s.enabled, ai: s.ai, ...b });
+  const assessment =
+    page === 5 && rows
+      ? skills(
+          [
+            ...(rows.versions || [])
+              .filter((v: any) => v.active)
+              .map((v: any) => v.skills),
+            ...(rows.work || [])
+              .filter(
+                (w: any) => w.responsibilities?.trim() && w.evidence?.trim(),
+              )
+              .map((w: any) => w.technologies + " " + w.responsibilities),
+          ].join(" "),
+        )
+      : [];
   const next = new Date();
   next.setUTCMinutes(0, 0, 0);
   while (
@@ -428,10 +443,31 @@ export function Workspace() {
               : ""}
             {t(pages[page])}
           </h1>
+          {page === 5 && rows && (
+            <section>
+              <h2>{t("Professional assessment|التقييم المهني")}</h2>
+              <p>
+                {t(
+                  "Matching uses confirmed CV skills and documented project responsibilities.|تستند المطابقة إلى مهارات السيرة المؤكدة ومسؤوليات المشاريع الموثقة.",
+                )}
+              </p>
+              <div className="row">
+                {assessment.length
+                  ? assessment.map((x) => <mark key={x}>{x}</mark>)
+                  : t("No confirmed skills yet.|لا مهارات مؤكدة بعد")}
+              </div>
+            </section>
+          )}
           {page === 7 && <Notebook api={api} t={t} refresh={refresh} />}
           {alert}
           {page === 0 && (
             <>
+              {!!data.personal?.due && (
+                <button onClick={() => go(7)}>
+                  {t("Follow-ups due today or overdue|متابعات اليوم والمتأخرة")}{" "}
+                  · {data.personal.due}
+                </button>
+              )}
               <section className="hero">
                 <Radar size={52} />
                 <div>
@@ -461,6 +497,8 @@ export function Workspace() {
                     ["cvs", "CV versions|السير الذاتية"],
                     ["projects", "Projects|المشاريع"],
                     ["drafts", "Drafts|المسودات"],
+                    ["sent", "Sent emails logged|رسائل مرسلة مسجلة"],
+                    ["received", "Replies logged|ردود مسجلة"],
                     ["replies", "Replied in CRM|ردود مسجلة"],
                     ["applications", "Applications|طلبات"],
                     ["upcoming", "Follow-ups|متابعات"],
@@ -478,10 +516,6 @@ export function Workspace() {
                     {t("Discovery · 24h|اكتشاف")}
                     <b>{s.slots}</b>
                   </div>
-                  <div>
-                    {t("Sent emails|البريد المرسل")}
-                    <b>{t("Not tracked|غير متتبع")}</b>
-                  </div>
                 </div>
               )}
               <section>
@@ -489,7 +523,29 @@ export function Workspace() {
                   {t("Evidence coverage|تغطية الأدلة")} · {m.documented} /{" "}
                   {m.records}
                 </h2>
-                <progress max={m.records || 1} value={m.documented} />
+                <progress
+                  aria-label={t("Evidence coverage|تغطية الأدلة")}
+                  max={m.records || 1}
+                  value={m.documented}
+                />
+                {m.records > 0 && m.candidate != null && (
+                  <div className="breakdown">
+                    {[
+                      ["Candidate|مرشح", m.candidate],
+                      ["Review|مراجعة", m.review],
+                      ["Rejected|مستبعد", m.rejected],
+                      ["Pending|معلق", m.pending],
+                    ].map(([k, n]) => (
+                      <div key={k}>
+                        <span>{t(k)}</span>
+                        <div>
+                          <i style={{ width: (100 * n) / m.records + "%" }} />
+                        </div>
+                        <b>{n}</b>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <p>
                   {m.pending} {t("awaiting scoring|بانتظار التقييم")} ·{" "}
                   {m.rejected} {t("outside focus|خارج التخصص")}
@@ -521,14 +577,20 @@ export function Workspace() {
                 </div>
                 <p>
                   {t("Next scheduled intake|التشغيل التالي")} ·{" "}
-                  {s.enabled ? date(next.toISOString()) : "—"}
+                  {s.enabled &&
+                  data.features?.scheduled !== false &&
+                  data.features?.hours?.length !== 0
+                    ? date(next.toISOString())
+                    : "—"}
                 </p>
                 <p>
                   {t("Worker heartbeat|آخر تشغيل")} · {date(s.heartbeat)}
                 </p>
                 <p>
                   {t(
-                    "Hourly queue processing • up to 3 additions per company per day|معالجة كل ساعة وحتى ٣ إضافات للشركة يومياً",
+                    data.tenant
+                      ? "Each run scores up to six public listings against your profile.|تقيّم كل دفعة حتى ست فرص عامة حسب ملفك."
+                      : "Hourly queue processing • up to 3 additions per company per day|معالجة كل ساعة وحتى ٣ إضافات للشركة يومياً",
                   )}
                 </p>
               </section>
@@ -633,7 +695,11 @@ export function Workspace() {
                   {t("Sign out to recover password|اخرج لاسترداد كلمة المرور")}
                 </button>
                 <button
-                  disabled={(!data.features?.google && !data.linked) || busy}
+                  disabled={
+                    data.googleOnly ||
+                    (!data.features?.google && !data.linked) ||
+                    busy
+                  }
                   onClick={() =>
                     act(data.linked ? "auth/unlink" : "auth/link", {})
                   }

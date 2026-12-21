@@ -1,3 +1,5 @@
+import { generateKeyPair, exportJWK, SignJWT } from "jose";
+import { calculatePKCECodeChallenge } from "oauth4webapi";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { admin } from "./src/admin.ts";
@@ -176,10 +178,36 @@ export async function acceptance(client, env) {
   await manage(a, "users", null, 403);
   await manage({ ...root, fresh: false }, "audit", null, 403);
   const confirm = "CONFIRM";
+  await manage(
+    root,
+    "roles",
+    { id: root.id.toUpperCase(), role: "user", confirm },
+    403,
+  );
   await manage(root, "roles", { id: root.id, role: "user", confirm }, 403);
   await manage(root, "roles", { id: b.id, role: "support", confirm });
   const support = { ...b, role: "support" };
   await manage(support, "users");
+  await manage(root, "permissions", {
+    id: b.id,
+    denied: ["users.read"],
+    confirm,
+  });
+  await manage(
+    { ...support, overrides: { denied: ["users.read"] } },
+    "users",
+    null,
+    403,
+  );
+  await manage(root, "entitlements", {
+    id: b.id,
+    overrides: { cv: false },
+    confirm,
+  });
+  const [restricted] =
+    await db`select overrides from radar_accounts where id=${b.id}`;
+  assert.deepEqual(restricted.overrides.denied, ["users.read"]);
+  await manage(root, "permissions", { id: b.id, denied: [], confirm });
   await manage(support, "settings", null, 403);
   await manage(
     { ...support, role: "platform" },
@@ -280,6 +308,109 @@ export async function acceptance(client, env) {
     200,
   );
   assert.ok(paths.includes("email-otp/reset-password"));
+  const { privateKey, publicKey } = await generateKeyPair("RS256");
+  const jwk = await exportJWK(publicKey);
+  const fakeMail = crypto.randomUUID();
+  Object.assign(oauth, {
+    GMAIL_CLIENT_ID: "mail",
+    GMAIL_CLIENT_SECRET: "test",
+    MAIL_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+      "base64",
+    ),
+  });
+  rules.registration = true;
+  async function flow(purpose, email, actor, bad = false) {
+    const start = await connectGoogle(
+      req("auth/" + purpose, {}),
+      db,
+      oauth,
+      actor,
+      rules,
+      purpose,
+    );
+    const params = new URL((await start.json()).url).searchParams;
+    assert.equal(params.get("scope").includes("gmail"), purpose === "gmail");
+    globalThis.fetch = async (url, opt) => {
+      if (url.includes("certs"))
+        return Response.json({ keys: [{ ...jwk, kid: "unit" }] });
+      assert.equal(url, "https://oauth2.googleapis.com/token");
+      assert.equal(
+        await calculatePKCECodeChallenge(opt.body.get("code_verifier")),
+        params.get("code_challenge"),
+      );
+      const id_token = await new SignJWT({
+        nonce: bad ? "invalid" : params.get("nonce"),
+        email,
+        email_verified: true,
+      })
+        .setSubject("fixture-" + email)
+        .setProtectedHeader({ alg: "RS256", kid: "unit" })
+        .setIssuer("https://accounts.google.com")
+        .setAudience(params.get("client_id"))
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+      return Response.json({
+        id_token,
+        scope: params.get("scope"),
+        refresh_token: fakeMail,
+      });
+    };
+    const request = req(
+      "auth/callback?code=test&state=" + params.get("state"),
+      null,
+      "GET",
+      start.headers.get("set-cookie"),
+    );
+    const complete = () =>
+      callback(request, db, oauth, rules, (id) => scoped(db, id));
+    const result = await complete();
+    assert.equal((await complete()).status, 400);
+    return result;
+  }
+  assert.equal((await flow("google", a.email, null, true)).status, 401);
+  assert.equal((await flow("google", a.email, null)).status, 403);
+  assert.equal((await flow("link", b.email, a)).status, 403);
+  assert.equal((await flow("link", a.email, a)).status, 303);
+  for (const email of [a.email, "new@example.invalid"]) {
+    const result = await flow("google", email, null);
+    assert.equal(result.status, 303);
+    const cookie = result.headers
+      .getSetCookie()
+      .find((v) => v.startsWith("__Host-radar="))
+      .split(";")[0];
+    const session = req("summary", null, "GET", cookie);
+    const identity = await principal(session, db, oauth, true);
+    if (email === a.email) assert.equal(identity.id, a.id);
+    else {
+      assert.notEqual(identity.id, a.id);
+      await init(local(identity));
+      assert.deepEqual(await run(identity, "profile"), {});
+    }
+    await auth(session, env, "logout", db, true);
+    assert.equal(await principal(session, db, oauth, true), null);
+  }
+  assert.equal((await flow("gmail", b.email, b)).status, 303);
+  const [box] = await local(b)`select cipher from workspace.mailboxes`;
+  assert.ok(!box.cipher.includes(fakeMail));
+  globalThis.fetch = async (url, opts) => {
+    assert.equal(url, "https://oauth2.googleapis.com/revoke");
+    assert.equal(opts.body.get("token"), fakeMail);
+    return Response.json({});
+  };
+  await connectGoogle(
+    req("auth/disconnect", {}),
+    local(b),
+    oauth,
+    b,
+    rules,
+    "disconnect",
+  );
+  assert.equal((await run(b, "summary")).personal.gmail, false);
+  assert.equal((await run(a, "summary")).personal.gmail, true);
+  console.log(
+    "Signed fixture OIDC, linking, account creation, logout, replay, nonce, Gmail vault and revocation passed",
+  );
   globalThis.fetch = old;
   console.log(
     "SaaS isolation, managed auth doubles, OAuth state, admin permissions and audit passed",

@@ -1,0 +1,378 @@
+{
+  "info": {
+    "name": "ClientRadar Administration v1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "https://clientradar-v3.clientradar-y8f.workers.dev/api/v1/admin"
+    },
+    {
+      "key": "account",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "GET overview",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/overview",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET health",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/health",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET users",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/users",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET permissions",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/permissions",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PATCH users",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/users",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{account}}\",\n  \"disabled\": true,\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PATCH permissions",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/permissions",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{account}}\",\n  \"denied\": [\n    \"logs.read\"\n  ],\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PATCH roles",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/roles",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{account}}\",\n  \"role\": \"support\",\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PATCH entitlements",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/entitlements",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{account}}\",\n  \"overrides\": {\n    \"aiLimit\": 2\n  },\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET settings",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/settings",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PATCH settings",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/settings",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"changes\": {\n    \"announcement\": \"Maintenance Sunday\"\n  },\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET sources",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/sources",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET jobs",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/jobs",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PATCH jobs",
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/jobs",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"account\": \"{{account}}\",\n  \"id\": 1,\n  \"state\": \"paused\",\n  \"confirm\": \"REPLACE_BEFORE_SENDING\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET audit",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/audit",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET security",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/security",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GET errors",
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/errors",
+        "header": [
+          {
+            "key": "X-Radar",
+            "value": "1"
+          },
+          {
+            "key": "Origin",
+            "value": "https://clientradar-v3.clientradar-y8f.workers.dev"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    }
+  ]
+}

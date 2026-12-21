@@ -134,6 +134,8 @@ export async function api(
         "application",
         "contact",
         "notification",
+        "sent",
+        "reply",
       ];
       if (req.method === "GET") {
         const id = arg.get("id");
@@ -173,6 +175,8 @@ export async function api(
       const [metrics] =
         await db`select (select count(distinct lower(buyer))::int from radar_tenders where deadline>current_date and checked>now()-interval '7 days') tenders,count(distinct company)::int companies,count(*)::int records,
 count(*) filter(where fit->>'decision'='Rejected')::int rejected,
+count(*) filter(where fit->>'decision'='Review')::int review,
+count(*) filter(where fit->>'decision'='Candidate')::int candidate,
 count(*) filter(where fit is null)::int pending,
 count(*) filter(where fit->>'confidence'='Documented')::int documented,
 count(*) filter(where analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category in ('request','freelance'))::int leads,
@@ -191,6 +195,9 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
       const [personal] = actor
         ? await db`select details->>'fullName' as name,details->>'onboarded' as onboarded,jsonb_array_length(coalesce(details::jsonb->'versions','[]')) cvs,jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects,
  (select count(*)::int from workspace.items where kind='draft') drafts,
+ (select count(*)::int from workspace.items where kind='sent') sent,
+ (select count(*)::int from workspace.items where kind='reply') received,
+ (select count(*)::int from followups where closed=0 and due::date<=current_date) due,
  (select count(*)::int from workspace.items where kind='saved') saved,
  (select count(*)::int from workspace.items where kind='application') applications,
  (select count(*)::int from opportunities where status='Replied') replies,
@@ -201,6 +208,7 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
       return json({
         personal,
         linked: !!actor?.google,
+        googleOnly: actor?.subject.startsWith("google:"),
         tenant: !!tenant,
         features: actor
           ? {
@@ -271,7 +279,7 @@ case when o.listed=0 or o.seen::timestamptz<now()-interval '7 days' or o.seen is
 (select note from activities where opportunity=o.id order by id desc limit 1) note,
 (select due from followups where opportunity=o.id and closed=0 order by due limit 1) due
 from opportunities o join companies c on c.id=o.company left join radar_fit f on f.opportunity=o.id and f.revision=(select revision from radar_control)
-where (o.title ilike ${search} or c.name ilike ${search}) and case ${view} when 'clients' then category='request' when 'freelance' then category='freelance' when 'jobs' then category='job' when 'contracts' then category='job' and fit->>'kind'='contract' when 'intel' then category in ('directory','funding','launch') when 'crm' then status<>'New' or exists(select from activities where opportunity=o.id) else true end),
+where case when category='job' then ${rules.remote !== false}::boolean when category in ('request','freelance') then ${rules.freelance !== false}::boolean else ${rules.startup !== false}::boolean end and (o.title ilike ${search} or c.name ilike ${search}) and case ${view} when 'clients' then category='request' when 'freelance' then category='freelance' when 'jobs' then category='job' when 'contracts' then category='job' and fit->>'kind'='contract' when 'intel' then category in ('directory','funding','launch') when 'crm' then status<>'New' or exists(select from activities where opportunity=o.id) else true end),
 ranked as(select *,row_number() over(partition by company order by (fit->>'score')::int desc nulls last,id desc) pos from items where case when ${state}::text<>'' then decision=${state} when ${view}='crm' then true else decision in ('Candidate','Review') and status<>'Archived' end)
 select * from ranked order by case when ${view}='crm' then due end nulls last,pos,(fit->>'score')::int desc nulls last,id desc limit 13 offset ${offset}`,
       );
@@ -323,7 +331,14 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
         b.versions.length > 8 ||
         b.versions.some(
           (v: any) =>
-            !v || typeof v.text !== "string" || typeof v.skills !== "string",
+            !v ||
+            typeof v.text !== "string" ||
+            typeof v.skills !== "string" ||
+            (v.active != null && typeof v.active !== "boolean") ||
+            (v.sections != null &&
+              (typeof v.sections !== "object" ||
+                Array.isArray(v.sections) ||
+                Object.values(v.sections).some((x) => typeof x !== "string"))),
         ) ||
         ["languages", "employment"].some(
           (k) => b[k] != null && typeof b[k] !== "string",
@@ -517,7 +532,22 @@ export default {
               scoped(db, id),
             );
             if (result.ok || result.status === 303) return result;
-          } catch {}
+            if (
+              result.status === 403 &&
+              ((await result.json()) as any).error === "link_from_settings"
+            ) {
+              await event(db, null, "oauth.link_required");
+              return new Response(null, {
+                status: 303,
+                headers: {
+                  Location: "/#link",
+                  "Referrer-Policy": "no-referrer",
+                },
+              });
+            }
+          } catch {
+            await event(db, null, "oauth.exchange_failed");
+          }
           await event(db, null, "oauth.denied");
           return new Response(null, {
             status: 303,

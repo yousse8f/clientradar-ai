@@ -42,6 +42,7 @@ export function policy(config: any, a: Actor) {
   const merged = { ...config, ...a.overrides };
   for (const key of Object.keys(defaults))
     if (config[key] === false) merged[key] = false;
+  delete merged.denied;
   return merged;
 }
 export function scoped(db: DB, id: string, legacy = false): DB {

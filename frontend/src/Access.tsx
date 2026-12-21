@@ -17,6 +17,7 @@ const titles: Record<string, string> = {
   recovery: "Recover your account|استرداد حسابك",
   reset: "Choose a new password|اختر كلمة مرور جديدة",
   expired: "Session expired|انتهت الجلسة",
+  link: "Link your account|ربط الحساب",
   denied: "Access denied|الوصول غير متاح",
   connected: "Completing sign-in|جار إكمال الدخول",
 };
@@ -193,6 +194,20 @@ export function Access({ api, t, lang, expired, refresh }: any) {
             ClientRadar AI
           </div>
           <h1>{t(titles[mode])}</h1>
+          {mode === "link" && (
+            <p>
+              {t(
+                "Sign in by email first. Open Account & AI, then choose Link Google to verify both methods.|سجّل الدخول بالبريد أولاً، ثم اختر ربط جوجل من إعدادات الحساب لتأكيد الطريقتين.",
+              )}
+            </p>
+          )}
+          {mode === "denied" && (
+            <p>
+              {t(
+                "Sign-in could not be completed. Retry with the same account or use an email code.|تعذر إكمال الدخول. أعد المحاولة بنفس الحساب أو استخدم رمز البريد.",
+              )}
+            </p>
+          )}
           {primary && (
             <p>
               {mode === "login"
@@ -219,22 +234,30 @@ export function Access({ api, t, lang, expired, refresh }: any) {
                 disabled={busy}
                 onClick={() => send("google")}
               >
-                <svg width="18" height="18" viewBox="0 0 48 48">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 18 18"
+                  aria-hidden="true"
+                >
                   <path
-                    fill="#FFC107"
-                    d="M44 24a20 20 0 1 1-5-13l-6 6a12 12 0 1 0 2 12H24v-9h20Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M6.3 15A20 20 0 0 1 39 11l-6 6a12 12 0 0 0-19.5 1.5Z"
+                    fill="#4285F4"
+                    d="M17.64 9.205c0-.638-.057-1.252-.164-1.841H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.258h2.908c1.702-1.567 2.684-3.875 2.684-6.614Z"
                   />
                   <path
                     fill="#34A853"
-                    d="M6 33A20 20 0 0 0 39 38l-7-6a12 12 0 0 1-18-3Z"
+                    d="M9 18c2.43 0 4.467-.806 5.956-2.181l-2.908-2.258c-.806.54-1.837.859-3.048.859-2.344 0-4.328-1.583-5.036-3.711H.957v2.332A9 9 0 0 0 9 18Z"
                   />
-                  <path fill="#4285F4" d="M44 20H24v9h11l-3 4 7 5q6-6 5-18" />
+                  <path
+                    fill="#FBBC05"
+                    d="M3.964 10.709A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.709V4.959H.957A9 9 0 0 0 0 9c0 1.452.348 2.827.957 4.041l3.007-2.332Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M9 3.58c1.321 0 2.508.454 3.441 1.346l2.581-2.582C13.463.892 11.426 0 9 0A9 9 0 0 0 .957 4.959l3.007 2.332C4.672 5.163 6.656 3.58 9 3.58Z"
+                  />
                 </svg>
-                {t("Sign in with Google|تسجيل الدخول باستخدام Google")}
+                {t("Continue with Google|المتابعة باستخدام Google")}
               </button>
               <p className="or">{t("or use email|أو استخدم البريد")}</p>
             </>
@@ -493,6 +516,10 @@ export function Notebook({ api, t, refresh }: any) {
             <option value="draft">{t("Email draft|مسودة بريد")}</option>
             <option value="application">{t("Application|طلب")}</option>
             <option value="saved">{t("Company|شركة")}</option>
+            <option value="sent">{t("Sent email log|سجل بريد مرسل")}</option>
+            <option value="reply">
+              {t("Received reply log|سجل رد مستلم")}
+            </option>
             <option value="contact">{t("Contact|جهة اتصال")}</option>
           </select>
         </label>

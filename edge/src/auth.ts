@@ -72,7 +72,12 @@ export async function auth(
     if (db && token(req))
       await db`delete from radar_sessions where hash=${await digest(token(req))}`;
     if (session(req)) await call(req, env, "sign-out", {}).catch(() => null);
-    return reply(200, "");
+    const r = reply(200, "");
+    r.headers.append(
+      "Set-Cookie",
+      "__Host-flow=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+    );
+    return r;
   }
   if (!env.OWNER_ID || !env.AUTH_URL || !env.OWNER_EMAIL) return reply(503);
   if (

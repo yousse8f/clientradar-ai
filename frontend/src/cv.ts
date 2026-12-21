@@ -2,9 +2,11 @@ import { skills } from "../../edge/src/match";
 import { unzipSync, strFromU8 } from "fflate";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 export async function extract(file: File) {
+  if (file.size > 3000000) throw Error("3 MB");
   const data = new Uint8Array(await file.arrayBuffer());
   let text = "";
-  if (/\.pdf$/i.test(file.name)) {
+  if (/\.txt$/i.test(file.name)) text = new TextDecoder().decode(data);
+  else if (/\.pdf$/i.test(file.name)) {
     const pdf = await import("pdfjs-dist");
     pdf.GlobalWorkerOptions.workerSrc = worker;
     const task = pdf.getDocument({

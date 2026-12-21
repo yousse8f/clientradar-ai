@@ -433,3 +433,45 @@ button:active {
     scroll-behavior: auto !important;
   }
 }
+
+.breakdown {
+  display: grid;
+  gap: 12px;
+  margin: 20px 0;
+}
+.breakdown > div {
+  display: grid;
+  grid-template-columns: 6.5em 1fr 4em;
+  align-items: center;
+  font-size: 14px;
+  gap: 10px;
+}
+.breakdown > div > div {
+  height: 9px;
+  background: var(--bg);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.breakdown i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  animation: grow 0.5s ease-out;
+}
+[dir="rtl"] .breakdown i {
+  transform-origin: right;
+}
+.breakdown > div:nth-child(2) i {
+  background: #5185c7;
+}
+.breakdown > div:nth-child(3) i {
+  background: #919fb1;
+}
+.breakdown > div:nth-child(4) i {
+  background: #d69847;
+}
+.breakdown b {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}

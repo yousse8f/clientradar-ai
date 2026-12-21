@@ -293,7 +293,7 @@ export function Professional({
             <input
               aria-label="CV"
               type="file"
-              accept=".pdf,.docx"
+              accept=".pdf,.docx,.txt"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";

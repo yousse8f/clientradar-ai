@@ -24,6 +24,21 @@ export const matrix: Record<string, string[]> = {
   platform,
   super: [...platform, "roles.write", "audit.read"],
 };
+const restricted = z
+  .array(
+    z.enum([
+      "overview.read",
+      "users.read",
+      "health.read",
+      "users.status",
+      "jobs.write",
+      "settings.write",
+      "logs.read",
+      "roles.write",
+      "audit.read",
+    ]),
+  )
+  .max(9);
 const switches = z.strictObject({
   cv: z.boolean(),
   portfolio: z.boolean(),
@@ -118,7 +133,7 @@ export const routes: Record<
         created: z.string(),
         calls: z.number(),
         jobs: z.number(),
-        overrides: switches.partial(),
+        overrides: switches.partial().extend({ denied: restricted.optional() }),
       }),
     ),
   ),
@@ -129,6 +144,10 @@ export const routes: Record<
   "PATCH users": write(
     "users.status",
     z.strictObject({ id, disabled: z.boolean(), confirm }),
+  ),
+  "PATCH permissions": write(
+    "roles.write",
+    z.strictObject({ id, denied: restricted, confirm }),
   ),
   "PATCH roles": write(
     "roles.write",
@@ -169,7 +188,11 @@ export async function admin(req: Request, db: DB, env: Env, a: Actor) {
     resource = url.pathname.slice("/api/v1/admin/".length),
     route = routes[req.method + " " + resource];
   if (!route) return fail(404, "unknown_route");
-  if (!a.fresh || !matrix[a.role]?.includes(route.permission)) {
+  if (
+    !a.fresh ||
+    !matrix[a.role]?.includes(route.permission) ||
+    a.overrides.denied?.includes(route.permission)
+  ) {
     await event(db, a.id, "admin.denied");
     return fail(403, "permission_or_fresh_login_required");
   }
@@ -215,7 +238,10 @@ export async function admin(req: Request, db: DB, env: Env, a: Actor) {
   const input = route.body.safeParse(await req.json().catch(() => null));
   if (!input.success) return fail(422, "validation");
   const b = input.data as any;
-  if (b.id === a.id || (b.account === a.id && resource !== "jobs"))
+  if (
+    String(b.id).toLowerCase() === a.id.toLowerCase() ||
+    (b.account === a.id && resource !== "jobs")
+  )
     return fail(403, "self_change");
   const target = String(
     b.account || b.id || Object.keys(b.changes).sort().join(","),
@@ -234,6 +260,9 @@ export async function admin(req: Request, db: DB, env: Env, a: Actor) {
       return fail(422, "provider");
     rows =
       await db`insert into radar_settings(key,value) values('platform',${JSON.stringify(b.changes)}::jsonb) on conflict(key) do update set value=radar_settings.value||excluded.value returning key`;
+  } else if (resource === "permissions") {
+    rows =
+      await db`update radar_accounts set overrides=jsonb_set(overrides,'{denied}',${JSON.stringify(b.denied)}::jsonb),invalid_before=now() where id=${b.id} and not legacy returning id`;
   } else if (resource === "jobs") {
     const [account] =
       await db`select legacy from radar_accounts where id=${b.account}`;
@@ -243,7 +272,7 @@ export async function admin(req: Request, db: DB, env: Env, a: Actor) {
       await local`update radar_queue set state=${b.state},attempt=case when state='failed' then 0 else attempt end where id=${b.id} and case ${b.state} when 'queued' then state in ('paused','failed') when 'paused' then state in ('running','queued') else state in ('queued','running','paused') end returning id`;
   } else {
     rows =
-      await db`update radar_accounts set role=coalesce(${b.role ?? null},role),disabled=coalesce(${b.disabled ?? null},disabled),overrides=coalesce(${b.overrides ? JSON.stringify(b.overrides) : null}::jsonb,overrides),invalid_before=case when ${resource !== "entitlements"} then now() else invalid_before end where id=${b.id} and not legacy and (role='user' or ${a.role === "super"}) returning id`;
+      await db`update radar_accounts set role=coalesce(${b.role ?? null},role),disabled=coalesce(${b.disabled ?? null},disabled),overrides=coalesce(${b.overrides ? JSON.stringify(b.overrides) : null}::jsonb||jsonb_strip_nulls(jsonb_build_object('denied',overrides->'denied')),overrides),invalid_before=case when ${resource !== "entitlements"} then now() else invalid_before end where id=${b.id} and not legacy and (role='user' or ${a.role === "super"}) returning id`;
   }
   if (!rows.length) return fail(409, "protected_or_changed");
   await event(db, a.id, resource + ".applied", "audit", target);
