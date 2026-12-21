@@ -83,3 +83,9 @@ Started from 04253c3 on migration/v3-serverless. Production had one legacy profi
 Pushed ee7866a and 97515b3 and deployed 850980ad-e4a5-44ef-b868-35b04b61b212. Follow-up a7d240d adds the administration integration kit and signed OAuth fixtures. Deployed 821e6428-69e9-4a7d-984f-c42d3b9a9bb4 to https://clientradar-v3.clientradar-y8f.workers.dev with existing Cron times. Public production browser screenshots are in docs/screenshots. No private screenshots, credentials, datasets, account fixtures or dumps shipped. No paid activations or outreach.
 
 See docs/MULTITENANCY.md, docs/admin/ADMIN_API.md and TESTING.md. Production showed registration and Google enabled. Google redirected to the live identifier page. At last check no completed production session had provisioned a SaaS account. Owner OTP and real third-party authorization are still open. New members score authorized public job evidence in private queues. Manual email logs and drafts do not send email or infer inbox activity.
+
+## Google callback repair · 2026-12-22
+
+The Worker pinned 2026-09-01 and tried to construct the Google token request with redirect mode error. This mode is gated until 2026-12-22 in workerd. A live compatibility probe confirmed rejection. The exception occurred before the exchange could reach Google. Both Google secrets were available, AUTH_URL matched the Neon project, registration and Google were enabled, and the redirect URI, PKCE challenge and flow cookie were present. No owner-link conflict or schema failure was needed to reproduce it.
+
+Commit 6f4cb2b uses the bounded manual-redirect helper and rejects redirects. It adds safe callback correlation references and stage diagnostics. Final Worker 077136df-4b91-4208-8f97-22cada2edf00 passed readiness, anonymous access rejection and the invalid-code and replay probes. No configuration change or database migration was needed. Real Google consent retry requested. No production session observed yet.

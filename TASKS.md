@@ -57,3 +57,8 @@
 - [x] Deploy frontend, Worker and three triggers. Verify live public UI, signup availability, Google redirect, RTL and anonymous access controls.
 - [ ] Complete actual Google consent, callback and owner link through a real browser. Verify live email delivery, password recovery, login, logout, private accounts and authorized admin access. Never share OTPs or secrets.
 - [ ] Configure separate Gmail credentials and validate consent/revocation. Test the developer's eventual admin origin. Review source coverage, free tier at scale, retention, backup restore, localization and accessibility. No automated outreach or paid activation.
+
+## Google callback repair · 2026-12-22
+- [x] Inspect authentication events, registration controls, active bindings, database privileges and constraints. Reproduce exchange failure and verify runtime compatibility via filtered live Cloudflare logs.
+- [x] Reject redirects with manual mode, add redacted stage and correlation diagnostics, and test invalid grants, replay, wrong audience, owner collisions, signing and workspace isolation.
+- [ ] Confirm a real Google login after repair with consent in the account holder's browser. Request only a support reference if it fails.
