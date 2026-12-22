@@ -387,6 +387,15 @@ test("Regional company directory, support and approved resume workflow", async (
     kind: "project",
   };
   let version: any;
+  let draft: any = null;
+  let composeUrl = "";
+  await page.context().route("https://mail.google.com/**", async (route) => {
+    composeUrl = route.request().url();
+    await route.fulfill({
+      contentType: "text/html",
+      body: "<title>Isolated compose fixture</title>",
+    });
+  });
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.slice(5);
@@ -426,6 +435,18 @@ test("Regional company directory, support and approved resume workflow", async (
     )
       json = [listing];
     if (path === "cv/claims") json = [claim];
+    if (path === "outreach/1") {
+      if (req.method() === "POST") {
+        const data = req.postDataJSON();
+        if (data.action === "save") {
+          draft = { subject: data.subject, body: data.body, revision: 1 };
+          json = { revision: 1 };
+        } else if (data.action === "opened") {
+          draft.opened = "2026-12-22T12:30:00Z";
+          json = { opened: draft.opened, self_reported_sent: null };
+        }
+      } else json = draft;
+    }
     if (path === "resumes/1") {
       if (req.method() === "POST") {
         const body = req.postDataJSON();
@@ -481,6 +502,20 @@ test("Regional company directory, support and approved resume workflow", async (
   await expect(
     page.getByRole("button", { name: "Download DOCX" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Prepare outreach draft" }).click();
+  await page.getByLabel("Subject", { exact: true }).fill("Fixture application");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+  const opened = page.context().waitForEvent("page");
+  await page.getByRole("link", { name: "Open Gmail compose" }).click();
+  const compose = await opened;
+  await compose.waitForLoadState();
+  await expect.poll(() => composeUrl).toContain("su=Fixture+application");
+  await compose.close();
+  await expect(
+    page.getByText("Gmail compose opened.", { exact: true }),
+  ).toBeVisible();
+  expect(draft.self_reported_sent).toBeUndefined();
   await page.screenshot({
     path: "test-results/product-resume-ltr.png",
     animations: "disabled",

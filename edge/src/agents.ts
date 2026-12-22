@@ -93,7 +93,7 @@ export async function workspaceChat(
   if (topic === "profile" && rules.cv && rules.portfolio) {
     const [profile] =
       await db`select details->>'title' title,details->>'years' years,
-      jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects
+      jsonb_array_length(coalesce(details::jsonb->'work','[]')) as "projectRecords"
       from profiles where owner=1`;
     const claims =
       await db`select kind,count(*)::int confirmed from workspace.cv_claims group by kind`;
@@ -126,7 +126,7 @@ export async function workspaceChat(
     env,
     rules,
     "assistant",
-    "Answer the career question briefly in the requested language. Ground account facts in supplied data. Say when evidence is missing. Do not invent credentials, company activity, sending or application status. You have no actions or tools.",
+    "Answer the career question briefly in the requested language. Ground account facts in supplied data. Say when evidence is missing. A count of project records gives no information about completion, achievements or verification. Describe the title as recorded rather than as independently verified. Do not invent credentials, company activity, sending or application status. You have no actions or tools.",
     { topic, question, language, history, context },
     answer,
   );
