@@ -18,7 +18,13 @@ const flow = "__Host-flow",
   scope = "https://www.googleapis.com/auth/gmail.metadata";
 const encode = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const decode = (v: string) => Uint8Array.from(atob(v), (s) => s.charCodeAt(0));
-async function vault(env: Env, id: string, text: string, open = false) {
+async function vault(
+  env: Env,
+  id: string,
+  text: string,
+  open = false,
+  provider = "gmail",
+) {
   const key = await crypto.subtle.importKey(
     "raw",
     decode(env.MAIL_KEY!),
@@ -30,7 +36,7 @@ async function vault(env: Env, id: string, text: string, open = false) {
   const params = {
     name: "AES-GCM",
     iv: b.slice(0, 12),
-    additionalData: new TextEncoder().encode(id + ":gmail"),
+    additionalData: new TextEncoder().encode(id + ":" + provider),
   };
   if (open)
     return new TextDecoder().decode(
@@ -81,10 +87,45 @@ export async function connectGoogle(
     }
     return reply(true);
   }
+  const github = purpose === "github";
+  const ghReady = !!(
+    env.GITHUB_CLIENT_ID &&
+    env.GITHUB_CLIENT_SECRET &&
+    env.MAIL_KEY
+  );
+  if (purpose === "github-disconnect" && a) {
+    if (!ghReady) return fail(503, "configuration");
+    const [item] =
+      await db`select cipher from workspace.mailboxes where provider='github'`;
+    if (item) {
+      const r = await request(
+        "https://api.github.com/applications/" +
+          encodeURIComponent(env.GITHUB_CLIENT_ID!) +
+          "/grant",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization:
+              "Basic " +
+              btoa(env.GITHUB_CLIENT_ID + ":" + env.GITHUB_CLIENT_SECRET),
+            "User-Agent": "ClientRadar",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            access_token: await vault(env, a.id, item.cipher, true, "github"),
+          }),
+        },
+      );
+      if (!r.ok && r.status !== 404) return fail(502, "revocation_failed");
+      await db`delete from workspace.mailboxes where provider='github'`;
+      await event(db, a.id, "github.revoked");
+    }
+    return reply(true);
+  }
   const gmail = purpose === "gmail";
   if (
-    !googleReady(env, gmail) ||
-    !(gmail ? config.integrations : config.google) ||
+    !(github ? ghReady : googleReady(env, gmail)) ||
+    !(gmail || github ? config.integrations : config.google) ||
     new URL(req.url).origin !== env.APP_ORIGIN
   )
     return fail(403, "disabled");
@@ -106,8 +147,17 @@ export async function connectGoogle(
       ? { access_type: "offline", prompt: "consent" }
       : { prompt: "select_account" }),
   });
+  if (github) {
+    params.set("client_id", env.GITHUB_CLIENT_ID!);
+    params.set("scope", "read:user");
+    params.delete("nonce");
+    params.delete("prompt");
+  }
   const r = reply({
-    url: "https://accounts.google.com/o/oauth2/v2/auth?" + params,
+    url:
+      (github
+        ? "https://github.com/login/oauth/authorize?"
+        : "https://accounts.google.com/o/oauth2/v2/auth?") + params,
   });
   r.headers.set(
     "Set-Cookie",
@@ -144,6 +194,44 @@ export async function callback(
     : [];
   if (f.account && !account) return fail(403, "account");
   const rules = account ? policy(config, account as Actor) : config;
+  if (f.purpose === "github") {
+    if (
+      !account ||
+      !rules.integrations ||
+      !env.GITHUB_CLIENT_ID ||
+      !env.GITHUB_CLIENT_SECRET ||
+      !env.MAIL_KEY
+    )
+      return fail(403, "disabled");
+    trace.stage = "github";
+    const r = await request("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { Accept: "application/json", "User-Agent": "ClientRadar" },
+      body: new URLSearchParams({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        code,
+        code_verifier: f.verifier,
+        redirect_uri: env.APP_ORIGIN + "/api/auth/callback",
+      }),
+    });
+    const result = r.ok ? ((await r.json()) as any) : null;
+    if (!result?.access_token || result.scope !== "read:user")
+      return fail(401, "consent");
+    const local = scopeDb(account.id);
+    await local`insert into workspace.mailboxes(provider,cipher) values('github',${await vault(env, account.id, result.access_token, false, "github")}) on conflict(tenant,provider) do update set cipher=excluded.cipher`;
+    await event(db, account.id, "github.connected");
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/#connections",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "Set-Cookie":
+          flow + "=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+      },
+    });
+  }
   if (!(mail ? rules.integrations : rules.google) || !googleReady(env, mail))
     return fail(403, "disabled");
   const client_id = (mail ? env.GMAIL_CLIENT_ID : env.GOOGLE_CLIENT_ID)!;
@@ -234,9 +322,9 @@ export async function callback(
         session +
         "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=3600",
     );
-    f.account = a.id;
   }
-  trace.stage = "success";
+  if (f.account)
+    await event(db, f.account, mail ? "gmail.connected" : "google.linked");
   return out;
 }
 

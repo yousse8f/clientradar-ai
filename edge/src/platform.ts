@@ -32,6 +32,10 @@ export type Actor = {
   fresh: boolean;
   google?: string;
   subject: string;
+  issued?: number;
+  expires?: number;
+  device?: string;
+  sessionId?: string;
 };
 export async function settings(db: DB) {
   const [row] =

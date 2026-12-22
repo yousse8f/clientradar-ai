@@ -1,4 +1,5 @@
 import type { DB, Env } from "./index.ts";
+import { preferencesFor } from "./account.ts";
 import { settings, scoped, policy, type Actor } from "./platform.ts";
 import { enqueue, discover, rescore, qualify } from "./jobs.ts";
 export async function queue(db: DB, rules: any) {
@@ -43,6 +44,11 @@ export async function schedule(db: DB, env: Env, cron: string) {
   const [budget] =
     await db`select coalesce(sum(calls),0)::int used from radar_ops`;
   const live = !owner?.disabled && rules.discovery && rules.scheduled;
+  if (live && intake && owner) {
+    const prefs = await preferencesFor(scoped(db, owner.id, true));
+    if (prefs.preferences.frequency === "daily")
+      rules.hours = rules.hours.slice(0, 1);
+  }
   if (live && intake) {
     await enqueue(db, false, rules);
     await discover(db, rules);
@@ -64,6 +70,8 @@ export async function schedule(db: DB, env: Env, cron: string) {
   const local = scoped(db, next.id),
     r = policy(global, next as Actor);
   if (score) {
+    const prefs = await preferencesFor(local);
+    if (prefs.preferences.frequency === "daily") r.hours = r.hours.slice(0, 1);
     await local`update radar_control set heartbeat=now()`;
     if (r.discovery && r.remote && r.scheduled) {
       if (next.enabled && r.hours.includes(new Date().getUTCHours()))

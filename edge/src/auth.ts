@@ -10,6 +10,7 @@ export function session(req: Request) {
   if (!raw || raw.length > 2048) return "";
   try {
     const value = atob(raw);
+    if (btoa(value) !== raw) return "";
     return /^[a-z0-9_.-]+session[_-]token=[^;\s]+$/i.test(value) ? value : "";
   } catch {
     return "";
@@ -69,6 +70,18 @@ export async function auth(
     return Response.json(status === 200, { status, headers });
   };
   if (action === "logout") {
+    if (db && token(req)) {
+      const a = await principal(req, db, env, false).catch(() => null);
+      if (a) {
+        const { scoped } = await import("./platform.ts");
+        await scoped(
+          db,
+          a.id,
+          a.legacy,
+        )`update workspace.devices set revoked=true where signature=${await deviceSignature(req, a)}`;
+        await event(db, a.id, "session.logout");
+      }
+    }
     if (db && token(req))
       await db`delete from radar_sessions where hash=${await digest(token(req))}`;
     if (session(req)) await call(req, env, "sign-out", {}).catch(() => null);
@@ -176,6 +189,9 @@ export async function digest(v: string) {
     ),
   );
 }
+export async function deviceSignature(req: Request, a: Actor) {
+  return digest(a.sessionId ? "neon:" + a.sessionId : token(req));
+}
 export async function identify(
   db: DB,
   user: any,
@@ -213,8 +229,14 @@ export async function principal(
 ): Promise<Actor | null> {
   if (token(req).startsWith("g.")) {
     const [a] =
-      await db`select a.*,s.created>now()-interval '15 minutes' fresh from radar_sessions s join radar_accounts a on a.id=s.account where s.hash=${await digest(token(req))} and s.expires>now() and s.created>a.invalid_before and not a.disabled and a.google is not null`;
-    return (a as Actor) || null;
+      await db`select a.*,s.created session_start,s.expires session_end,s.created>now()-interval '15 minutes' fresh from radar_sessions s join radar_accounts a on a.id=s.account where s.hash=${await digest(token(req))} and s.expires>now() and s.created>a.invalid_before and not a.disabled and a.google is not null`;
+    return a
+      ? {
+          ...(a as Actor),
+          issued: +new Date(a.session_start),
+          expires: +new Date(a.session_end),
+        }
+      : null;
   }
   if (!session(req)) return null;
   const r = await call(req, env, "get-session");
@@ -226,5 +248,14 @@ export async function principal(
     !(issued > Date.now() - 28800000)
   )
     return null;
-  return identify(db, data.user, env, registration, issued);
+  const actor = await identify(db, data.user, env, registration, issued);
+  if (actor) {
+    actor.issued = issued;
+    if (typeof data.session.id === "string") actor.sessionId = data.session.id;
+    actor.expires = Math.min(
+      issued + 28800000,
+      Date.parse(data.session.expiresAt),
+    );
+  }
+  return actor;
 }

@@ -1,3 +1,4 @@
+import { account, track, preferencesFor } from "./account.ts";
 import { admin } from "./admin.ts";
 import { connectGoogle, googleCallback } from "./google.ts";
 import {
@@ -17,6 +18,8 @@ import { auth, principal, token } from "./auth.ts";
 import { discover, enqueue, rescore } from "./jobs.ts";
 export type Env = {
   APP_ORIGIN?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
   ADMIN_ORIGIN?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
@@ -103,6 +106,8 @@ export async function api(
   if (actor) {
     if (arg.has("tenant") || arg.has("owner") || arg.has("userId"))
       return fail(403, "scope");
+    if (route === "account" || route.startsWith("account/"))
+      return account(req, db, env, actor, rules, route.slice(8) || "account");
     const feature: Record<string, string> = {
       reports: "reports",
       report: "reports",
@@ -193,7 +198,8 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
       const sources =
         await db`select board,checked from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
       const [personal] = actor
-        ? await db`select details->>'fullName' as name,details->>'onboarded' as onboarded,jsonb_array_length(coalesce(details::jsonb->'versions','[]')) cvs,jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects,
+        ? await db`select details->>'fullName' as name,details->>'title' title,details->>'onboarded' as onboarded,jsonb_array_length(coalesce(details::jsonb->'versions','[]')) cvs,jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects,
+ (select count(*)::int from public.radar_events where actor=${actor.id} and kind='security' and created>now()-interval '24 hours') security_count,
  (select count(*)::int from workspace.items where kind='draft') drafts,
  (select count(*)::int from workspace.items where kind='sent') sent,
  (select count(*)::int from workspace.items where kind='reply') received,
@@ -206,6 +212,7 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
  exists(select from workspace.mailboxes where provider='gmail') gmail from profiles where owner=1`
         : [];
       return json({
+        ...(actor ? await preferencesFor(db) : {}),
         personal,
         linked: !!actor?.google,
         googleOnly: actor?.subject.startsWith("google:"),
@@ -273,15 +280,17 @@ order by c.name,c.id limit 13 offset ${offset}`,
     if (route === "list") {
       const view = arg.get("view") || "all",
         state = arg.get("state") || "";
+      const prefs = actor ? (await preferencesFor(db)).preferences : {};
       return json(
         await db`with items as (select o.id,o.company,c.name,o.title,o.location,o.url,o.status,o.category,o.seen,o.listed,f.fit,f.analysis,
+(select count(*) from unnest(string_to_array(${[prefs.countries, prefs.industries, prefs.specialization].filter(Boolean).join(",")},',')) as term where trim(term)<>'' and strpos(lower(concat_ws(' ',o.location,o.title,c.facts->>'country',c.facts->>'industry')),lower(trim(term)))>0) as preference_matches,
 case when o.listed=0 or o.seen::timestamptz<now()-interval '7 days' or o.seen is null then 'Historical' else coalesce(f.fit->>'decision','Pending') end decision,
 (select note from activities where opportunity=o.id order by id desc limit 1) note,
 (select due from followups where opportunity=o.id and closed=0 order by due limit 1) due
 from opportunities o join companies c on c.id=o.company left join radar_fit f on f.opportunity=o.id and f.revision=(select revision from radar_control)
-where case when category='job' then ${rules.remote !== false}::boolean when category in ('request','freelance') then ${rules.freelance !== false}::boolean else ${rules.startup !== false}::boolean end and (o.title ilike ${search} or c.name ilike ${search}) and case ${view} when 'clients' then category='request' when 'freelance' then category='freelance' when 'jobs' then category='job' when 'contracts' then category='job' and fit->>'kind'='contract' when 'intel' then category in ('directory','funding','launch') when 'crm' then status<>'New' or exists(select from activities where opportunity=o.id) else true end),
+where (${view}='crm' or (coalesce((fit->>'score')::int,0)>=${prefs.minimum || 0} and case ${prefs.category || "all"} when 'job' then category='job' when 'contract' then fit->>'kind'='contract' when 'freelance' then category='freelance' when 'startup' then category in ('launch','funding','directory') else true end)) and case when category='job' then ${rules.remote !== false}::boolean when category in ('request','freelance') then ${rules.freelance !== false}::boolean else ${rules.startup !== false}::boolean end and (o.title ilike ${search} or c.name ilike ${search}) and case ${view} when 'clients' then category='request' when 'freelance' then category='freelance' when 'jobs' then category='job' when 'contracts' then category='job' and fit->>'kind'='contract' when 'intel' then category in ('directory','funding','launch') when 'crm' then status<>'New' or exists(select from activities where opportunity=o.id) else true end),
 ranked as(select *,row_number() over(partition by company order by (fit->>'score')::int desc nulls last,id desc) pos from items where case when ${state}::text<>'' then decision=${state} when ${view}='crm' then true else decision in ('Candidate','Review') and status<>'Archived' end)
-select * from ranked order by case when ${view}='crm' then due end nulls last,pos,(fit->>'score')::int desc nulls last,id desc limit 13 offset ${offset}`,
+select * from ranked order by case when ${view}='crm' then due end nulls last,pos,preference_matches desc,(fit->>'score')::int desc nulls last,id desc limit 13 offset ${offset}`,
       );
     }
     if (route === "reports")
@@ -348,6 +357,12 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
           (w: any) =>
             typeof w?.name !== "string" ||
             !w.name.trim() ||
+            (w.thumbnail != null &&
+              (typeof w.thumbnail !== "string" ||
+                w.thumbnail.length > 90000 ||
+                !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(
+                  w.thumbnail,
+                ))) ||
             ["responsibilities", "evidence", "technologies", "industry"].some(
               (k) => w[k] != null && typeof w[k] !== "string",
             ),
@@ -532,7 +547,14 @@ export default {
         if (
           action &&
           req.method === "POST" &&
-          !["link", "unlink", "gmail", "disconnect"].includes(action)
+          ![
+            "link",
+            "unlink",
+            "gmail",
+            "disconnect",
+            "github",
+            "github-disconnect",
+          ].includes(action)
         ) {
           if (action === "google")
             return connectGoogle(req, db, env, null, config, action);
@@ -540,13 +562,22 @@ export default {
         }
         const actor = await principal(req, db, env, config.registration);
         if (!actor) return fail(401, "login_required");
-        if (isAdmin) return admin(req, db, env, actor);
+
         const rules = policy(config, actor);
         const local = scoped(db, actor.id, actor.legacy);
+        if (!(await track(req, local, actor))) return fail(401, "revoked");
+        if (isAdmin) return admin(req, db, env, actor);
         if (
           action &&
           req.method === "POST" &&
-          ["link", "unlink", "gmail", "disconnect"].includes(action)
+          [
+            "link",
+            "unlink",
+            "gmail",
+            "disconnect",
+            "github",
+            "github-disconnect",
+          ].includes(action)
         )
           return connectGoogle(req, local, env, actor, rules, action);
         if (config.maintenance) return fail(503, "maintenance");

@@ -1,3 +1,4 @@
+import { track } from "./src/account.ts";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { calculatePKCECodeChallenge } from "oauth4webapi";
 import assert from "node:assert/strict";
@@ -12,6 +13,12 @@ export async function acceptance(client, env) {
   await client.query("reset role");
   await client.query(migration);
   await client.query(migration);
+  const accountSql = readFileSync(
+    new URL("account.sql", import.meta.url),
+    "utf8",
+  );
+  await client.query(accountSql);
+  await client.query(accountSql);
   await client.query("set role radar_v3");
   function db(parts, ...args) {
     const query = {
@@ -132,6 +139,48 @@ export async function acceptance(client, env) {
     assert.equal(r.status, status, path);
     return r.json();
   };
+  const device = (key, actor) =>
+    track(
+      req("summary", null, "GET", "__Host-radar=" + key),
+      local(actor),
+      actor,
+    );
+  env.AUTH_LIMIT = { limit: async () => ({ success: true }) };
+  assert.equal(await device("first", a), true);
+  const first = a.device;
+  assert.equal(await device("second", a), true);
+  assert.equal((await run(a, "account")).sessions.length, 2);
+  await device("other", b);
+  await run(b, "account/revoke", { id: first, confirm: "CONFIRM" }, 404);
+  await run(a, "account/revoke", { id: first, confirm: "CONFIRM" });
+  assert.equal(await device("first", a), false);
+  await run(a, "account/preferences", {
+    theme: "dark",
+    qualified: false,
+    allowProjectAI: true,
+    timezone: "Africa/Cairo",
+  });
+  await run(a, "account/preferences", { role: "super" }, 422);
+  await run(a, "account/avatar", { image: "data:image/jpeg;base64,/9j/AAAA" });
+  assert.equal((await run(a, "summary")).preferences.theme, "dark");
+  assert.equal((await run(b, "account")).avatar, null);
+  assert.equal((await run(b, "summary")).preferences.theme, undefined);
+  await run({ ...a, fresh: false }, "account/export", undefined, 403);
+  await run(
+    { ...a, fresh: false },
+    "account/password",
+    { currentPassword: "a", newPassword: crypto.randomUUID() },
+    403,
+  );
+  await run(
+    root,
+    "account/email-start",
+    { email: "change@example.invalid" },
+    403,
+  );
+  await run(b, "account/deletion", { confirm: "CONFIRM" });
+  assert.ok((await run(b, "account")).requested);
+  assert.equal((await run(a, "account")).requested, null);
   assert.equal((await run(root, "summary")).tenant, false);
   await run(a, "details", {
     onboarded: true,
@@ -140,6 +189,18 @@ export async function acceptance(client, env) {
   });
   assert.equal((await run(a, "profile")).work[0].name, "private");
   assert.deepEqual(await run(b, "profile"), {});
+  assert.equal((await run(a, "account/export")).profile.work.length, 1);
+  await run(b, "account/review", { name: "private" }, 404);
+  env.AI = {
+    run: async () => ({
+      response: "Add outcome evidence",
+      usage: { total_tokens: 24 },
+    }),
+  };
+  const review = await run(a, "account/review", { name: "private" });
+  assert.ok(review.summary);
+  assert.equal((await run(b, "account/reviews")).length, 0);
+  assert.equal((await run(a, "account/reviews")).length, 1);
   assert.equal(
     (await local(b)`select * from profiles where tenant=${a.id}`).length,
     0,
@@ -312,6 +373,8 @@ export async function acceptance(client, env) {
   const jwk = await exportJWK(publicKey);
   const fakeMail = crypto.randomUUID();
   Object.assign(oauth, {
+    GITHUB_CLIENT_ID: "github",
+    GITHUB_CLIENT_SECRET: "test",
     GMAIL_CLIENT_ID: "mail",
     GMAIL_CLIENT_SECRET: "test",
     MAIL_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
@@ -331,6 +394,15 @@ export async function acceptance(client, env) {
     const params = new URL((await start.json()).url).searchParams;
     assert.equal(params.get("scope").includes("gmail"), purpose === "gmail");
     globalThis.fetch = async (url, opt) => {
+      if (purpose === "github") {
+        assert.equal(url, "https://github.com/login/oauth/access_token");
+        assert.equal(params.get("scope"), "read:user");
+        assert.equal(
+          await calculatePKCECodeChallenge(opt.body.get("code_verifier")),
+          params.get("code_challenge"),
+        );
+        return Response.json({ access_token: fakeMail, scope: "read:user" });
+      }
       if (url.includes("certs"))
         return Response.json({ keys: [{ ...jwk, kid: "unit" }] });
       assert.equal(url, "https://oauth2.googleapis.com/token");
@@ -474,6 +546,103 @@ export async function acceptance(client, env) {
   assert.equal((await run(a, "summary")).personal.gmail, true);
   console.log(
     "Signed fixture OIDC, linking, account creation, logout, replay, nonce, Gmail vault and revocation passed",
+  );
+  assert.equal((await flow("github", b.email, b)).status, 303);
+  assert.ok((await run(b, "account")).github);
+  assert.ok(!(await run(a, "account")).github);
+  globalThis.fetch = async (url, opt) => {
+    assert.ok(url.endsWith("/github/grant"));
+    assert.equal(opt.method, "DELETE");
+    assert.equal(JSON.parse(opt.body).access_token, fakeMail);
+    return new Response(null, { status: 204 });
+  };
+  assert.equal(
+    (
+      await connectGoogle(
+        req("auth/github-disconnect", {}),
+        local(b),
+        oauth,
+        b,
+        rules,
+        "github-disconnect",
+      )
+    ).status,
+    200,
+  );
+  assert.ok(!(await run(b, "account")).github);
+  console.log(
+    "GitHub PKCE, isolation and encrypted grant revocation fixture passed",
+  );
+  if (process.env.RADAR_BROWSER === "1") {
+    const { browserAccount } = await import("./account-browser.mjs");
+    await browserAccount(async (path, body) => {
+      const pending = [];
+      const response = await api(
+        req(path, body),
+        local(a),
+        env,
+        { waitUntil: (p) => pending.push(p) },
+        a,
+        defaults,
+      );
+      await Promise.all(pending);
+      return response;
+    });
+    assert.equal((await run(a, "profile")).fullName, "Local Tester");
+    assert.equal((await run(a, "profile")).work.at(-1).name, "Delta II");
+    assert.equal((await run(a, "account")).preferences.startups, false);
+  }
+  const [g] =
+    await db`select *,true as fresh from radar_accounts where email='new@example.invalid'`;
+  const setup = { newPassword: crypto.randomUUID() };
+  globalThis.fetch = async () =>
+    Response.json({
+      user: { id: "newmail", email: g.email, emailVerified: true },
+    });
+  await run(g, "account/setup-start", setup);
+  await run(g, "account/setup-finish", { ...setup, otp: "123456" });
+  const [updated] =
+    await db`select subject,google from radar_accounts where id=${g.id}`;
+  assert.equal(updated.subject, "neon:newmail");
+  assert.equal(updated.google, g.google);
+  const change = { email: "changed@example.invalid", otp: "123456" };
+  await run(b, "account/email-start", { email: a.email }, 409);
+  await run(b, "account/email-start", { email: env.OWNER_EMAIL }, 403);
+  globalThis.fetch = async () =>
+    Response.json({ user: { ...user("wrong"), email: change.email } });
+  await run({ ...b, google: null }, "account/email-finish", change, 403);
+  assert.equal(
+    (await db`select email from radar_accounts where id=${b.id}`)[0].email,
+    b.email,
+  );
+  globalThis.fetch = async () =>
+    Response.json({
+      user: { ...user("two"), email: change.email, emailVerified: false },
+    });
+  await run({ ...b, google: null }, "account/email-finish", change, 403);
+  globalThis.fetch = async () =>
+    Response.json({ user: { ...user("two"), email: change.email } });
+  await db`update radar_accounts set google=null where id=${b.id}`;
+  await run({ ...b, google: null }, "account/email-finish", change);
+  assert.equal(
+    (await db`select email from radar_accounts where id=${b.id}`)[0].email,
+    change.email,
+  );
+  globalThis.fetch = async () => Response.json({}, { status: 400 });
+  const passwords = {
+    currentPassword: crypto.randomUUID(),
+    newPassword: crypto.randomUUID(),
+  };
+  await run(a, "account/password", passwords, 422);
+  globalThis.fetch = async (url, opt) => {
+    assert.ok(url.endsWith("/change-password"));
+    assert.equal(JSON.parse(opt.body).revokeOtherSessions, true);
+    return Response.json({});
+  };
+  await run(a, "account/password", passwords);
+  assert.equal((await run(a, "account")).sessions.length, 0);
+  console.log(
+    "Provider fixtures verified password rejection, session revocation, email conflicts, verification and subject binding",
   );
   globalThis.fetch = old;
   console.log(
