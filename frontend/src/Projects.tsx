@@ -16,6 +16,8 @@ const fields = {
   description: "Description|الوصف",
   technologies: "Technologies used|التقنيات",
   responsibilities: "Responsibilities|المسؤوليات",
+  started: "Start month (YYYY-MM)|شهر البداية (YYYY-MM)",
+  ended: "End month (YYYY-MM, blank if current)|شهر النهاية (YYYY-MM، اتركه فارغًا للمشروع الحالي)",
   evidence: "Evidence of your work|أدلة العمل",
   problems: "Problems solved|المشكلات المحلولة",
   achievements: "Outcomes|النتائج",
@@ -165,6 +167,7 @@ export function Projects({
       await api("details", {
         ...profile,
         versions: profile.versions || [],
+        evidenceConfirmed: false,
         work: next,
       });
       show("");
@@ -398,6 +401,8 @@ export function Projects({
                         "description",
                         "evidence",
                         "responsibilities",
+                        "started",
+                        "ended",
                         "problems",
                       ].includes(k) ? (
                         <textarea {...props} />

@@ -69,3 +69,6 @@ Platform booleans include registration, google, cv, portfolio, discovery, remote
 The owner has historical 12 AI and 24 discovery reservations per day. New accounts default to 3 and 4. Per-user quotas override defaults. Scheduled AI has a shared target of 12 calls in a rolling day. Hours are UTC, 0–23. Set disabledSources to authorized board IDs to exclude, including 0 for TED. Re-enabling never authorizes a new source. Plans define names and ceilings only. No payment, subscription or plan assignment occurs.
 
 Only Workers AI with `@cf/meta/llama-3.3-70b-instruct-fp8-fast` or Groq with `openai/gpt-oss-20b` is accepted. Groq requires a separately provisioned GROQ_KEY. Credentials are never read or written by this API. Provider switches affect future calls. Sending and AI email generation are reserved controls with no live delivery service. Startup and freelance filters cannot create unavailable feed coverage. User drafts are manual.
+### Support email
+
+The existing settings permission controls the optional supportEmail setting. PATCH settings accepts a confirmed changes object with supportEmail set to a valid address or null. A null value uses SUPPORT_EMAIL from the Worker environment. The workspace only presents a contact action when a valid address is configured.

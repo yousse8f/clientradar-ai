@@ -56,6 +56,7 @@ const switches = z.strictObject({
   discoveryLimit: z.int().min(0).max(24),
 });
 const config = switches.extend({
+  supportEmail: z.email().max(254).nullable().optional(),
   registration: z.boolean(),
   maintenance: z.boolean(),
   provider: z.enum(["workers-ai", "groq"]),

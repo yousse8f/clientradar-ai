@@ -10,6 +10,9 @@ assert.equal(
 );
 import assert from "node:assert/strict";
 import { match } from "./src/match.ts";
+import { schedule } from "./src/scheduler.ts";
+import { SourceError, retryDelay } from "./src/network.ts";
+import { recruitmentChannel } from "./src/contacts.ts";
 import { validate, discover, enqueue, qualify } from "./src/jobs.ts";
 import worker, { api, research } from "./src/index.ts";
 import pg from "pg";
@@ -51,6 +54,14 @@ const project = {
     },
   ],
 };
+assert.deepEqual(recruitmentChannel("Questions? Email recruiting@example.org.", "example.org"), {
+  address:"recruiting@example.org",role:"Recruiting",
+});
+assert.equal(recruitmentChannel("Do not email careers@example.org", "example.org"), null);
+assert.equal(recruitmentChannel("Email talent@other.org", "example.org"), null);
+assert.equal(match("Backend Engineer","Worldwide","Python required.","job",{
+  title:"Backend Engineer", claims:[{id:"fixture",kind:"responsibility",evidence:"Built a Python service"}],
+}).eligibility,"pass");
 assert.equal(
   match(
     "Backend Engineer",
@@ -113,11 +124,13 @@ user.emailVerified = false;
 assert(!(await owner(request, fixture)));
 globalThis.fetch = before;
 const profile = {
+  title: "Backend Engineer",
+  evidenceConfirmed: true,
   work: [
     {
       name: "Dashboard",
       technologies: "Python, React",
-      responsibilities: "Implemented React UI",
+      responsibilities: "Implemented Python backend and React UI",
       evidence: "Source code",
     },
   ],
@@ -137,6 +150,23 @@ assert.equal(
   "Review",
 );
 assert.equal(fit("Backend Engineer", "Python required").decision, "Candidate");
+for (const wording of [
+  "Must know Python and avionics for finance.",
+  "Python required. Rust required, C++ preferred.",
+  "Python required. US citizens exclusively.",
+  "Python required. Swedish fluency.",
+]) assert.equal(fit("Backend Engineer", wording).eligibility, "unknown");
+const dated = match("Backend Engineer", "Worldwide",
+  "Python required. 1 year of experience. React preferred.", "job", {
+    ...profile, employment: "employment", remote: "yes",
+    work: [{...profile.work[0], started: "2020-01", ended: "2021-01"}],
+  });
+assert.deepEqual(dated.points, { core: 50, experience: 20, preferred: 15, preferences: 10, industry: 0 });
+assert.equal(dated.eligibility, "pass");
+assert.equal(retryDelay(new SourceError(new Response(null, {
+  status: 429, headers: { "Retry-After": "300" },
+})), 2, () => 0.5), 315);
+assert.equal(match("Backend Engineer","Worldwide","Python required.","job",{...profile,evidenceConfirmed:false}).score,0);
 assert.equal(
   fit("Freelance Backend Engineer", "Python required").kind,
   "contract",
@@ -213,6 +243,10 @@ try {
   await client.query(
     readFileSync(new URL("grants.sql", import.meta.url), "utf8"),
   );
+  await client.query("set role radar_v3");
+  await client.query("reset role");
+  await client.query("create table public.radar_ai_budget(day date primary key,reserved integer not null check(reserved between 1 and 12)); grant select,insert,update on public.radar_ai_budget to radar_v3");
+  await client.query("create table public.job_channels(opportunity int primary key references opportunities(id),address text not null,role text not null,source text not null,checked timestamptz not null default now()); grant select,insert,update on public.job_channels to radar_v3");
   await client.query("set role radar_v3");
   await run("details", profile);
   assert.deepEqual(await run("profile"), profile);
@@ -306,6 +340,26 @@ try {
   await client.query("reset role");
   await client.query("insert into users(name) values('second')");
   await run("summary", undefined, 403);
+  await client.query("update radar_accounts set disabled=true where legacy");
+  await client.query("update radar_control set heartbeat=null");
+  await client.query("delete from radar_queue");
+  await client.query(`insert into radar_settings(key,value)
+    values('platform',jsonb_build_object('hours',jsonb_build_array(extract(hour from now() at time zone 'UTC')::int),'discoveryLimit',24))
+    on conflict(key) do update set value=excluded.value`);
+  let publicReads = 0;
+  const live = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    publicReads++;
+    return Response.json(String(url).includes("ted.europa.eu") ? { notices: [] } : { jobs: [] });
+  };
+  try {
+    await client.query("set role radar_v3");
+    await schedule(db, {}, "0 * * * *");
+  } finally {
+    globalThis.fetch = live;
+    await client.query("reset role");
+  }
+  assert.ok(publicReads > 0, "shared intake survives a disabled legacy profile and extra legacy user row");
   console.log(
     "Migration replay, profile, CRM, reports, queue recovery, isolation passed",
   );

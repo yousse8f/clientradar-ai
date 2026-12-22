@@ -56,7 +56,7 @@ export function Professional({
     [busy, wait] = useState(false);
   const t = (v: string) => v.split("|")[ar ? 1 : 0];
   const patch = (data: any) => {
-    set({ ...info, ...data });
+    set({ ...info, evidenceConfirmed: false, ...data });
     message(t("Unsaved changes|تغييرات غير محفوظة"));
   };
   const change = (group: string, i: number, delta: any) =>
@@ -382,6 +382,16 @@ export function Professional({
               </section>
             ))}
           </>
+        )}
+        {edge && (
+          <label>
+            <input
+              type="checkbox"
+              checked={info.evidenceConfirmed === true}
+              onChange={(event) => patch({ evidenceConfirmed: event.target.checked })}
+            />
+            {t("I confirm my professional title and documented project evidence for matching.|أؤكد مسماي المهني وأدلة مشاريعي لاستخدامها في المطابقة.")}
+          </label>
         )}
         <button className="primary">
           {t("Save and rescore|حفظ وإعادة التقييم")}

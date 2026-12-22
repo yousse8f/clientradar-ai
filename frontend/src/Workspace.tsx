@@ -25,6 +25,13 @@ import "./workspace.css";
 import { Shell, Overview, useAppearance } from "./Studio";
 import { Projects } from "./Projects";
 import { Account } from "./Account";
+import { MasterCV } from "./MasterCV";
+import { OutreachDraft } from "./OutreachDraft";
+import { OutreachWorkspace } from "./OutreachWorkspace";
+import { WorkspaceHelp } from "./WorkspaceHelp";
+import { CompanyDirectory } from "./CompanyDirectory";
+import { ResumeStudio } from "./ResumeStudio";
+import { Support } from "./Support";
 const pages = [
   "Overview|نظرة عامة",
   "AI Discovery|الاكتشاف الذكي",
@@ -41,6 +48,7 @@ const pages = [
   "Email outreach|التواصل بالبريد",
   "Applications|الطلبات",
   "Inbox & replies|الوارد والردود",
+  "Support|الدعم",
 ];
 const icons = [
   LayoutDashboard,
@@ -57,6 +65,7 @@ const icons = [
   Rocket,
   Send,
   ClipboardList,
+  Inbox,
   Inbox,
 ];
 const views = [
@@ -186,6 +195,7 @@ export function Workspace() {
     [msg, say] = useState(""),
     [busy, wait] = useState(false),
     [q, search] = useState(""),
+    [noteSearch, findNote] = useState(""),
     [offset, move] = useState(0),
     [state, filter] = useState(""),
     [subset, choose] = useState(""),
@@ -205,7 +215,8 @@ export function Workspace() {
     if (location.hash === "#connections") history.replaceState(null, "", "/");
     tab(i);
     list(undefined);
-    search(i === 10 ? "" : arg);
+    findNote(i === 7 ? arg : "");
+    search(i === 7 || i === 10 ? "" : arg);
     move(0);
     filter("");
     choose("");
@@ -316,7 +327,7 @@ export function Workspace() {
         history.replaceState(null, "", "/");
         go(0);
       } else {
-        say(t("Saved|تم الحفظ"));
+        say(route === "run" ? t("Discovery queued.|تمت جدولة الاكتشاف.") : t("Saved|تم الحفظ"));
         refresh();
       }
     } catch (e) {
@@ -452,7 +463,7 @@ export function Workspace() {
             <h2>{t("Professional assessment|التقييم المهني")}</h2>
             <p>
               {t(
-                "Matching uses confirmed CV skills and documented project responsibilities.|تستند المطابقة إلى مهارات السيرة المؤكدة ومسؤوليات المشاريع الموثقة.",
+                "Matching uses confirmed project responsibilities with evidence. Unconfirmed requirements go to review.|تعتمد المطابقة على مسؤوليات المشاريع المؤكدة مع أدلتها. تراجع المتطلبات غير المؤكدة.",
               )}
             </p>
             <div className="row">
@@ -464,8 +475,9 @@ export function Workspace() {
         )}
         {[7, 12, 13, 14].includes(page) && (
           <Notebook
+            key={noteSearch}
             kind={["draft", "application", "reply"][page - 12] || ""}
-            query={q}
+            query={page === 7 ? noteSearch : q}
             api={api}
             t={t}
             refresh={refresh}
@@ -473,6 +485,9 @@ export function Workspace() {
         )}
         {alert}
         {page === 0 && <Overview {...{ data, t, go, date, run, busy, act }} />}
+        {page === 11 && data.features?.startup === true && <CompanyDirectory api={api} t={t} />}
+        {page === 15 && <Support api={api} t={t} email={data.supportEmail} go={go} />}
+        {page === 12 && data.features?.remote === true && <OutreachWorkspace api={api} ar={ar} t={t}/>}
         {[1, 9].includes(page) && (
           <>
             <section>
@@ -629,6 +644,7 @@ export function Workspace() {
             reload={refresh}
           />
         )}
+        {page === 5 && data.features?.cv === true && <MasterCV api={api} ar={ar} t={t} />}
         {page === 8 && rows && (
           <section>
             <div className="row">
@@ -883,7 +899,7 @@ export function Workspace() {
                     {x.listings?.map((j: any) => (
                       <div key={j.url}>
                         {link(j.url, j.title)}
-                        {j.excerpt && <blockquote>{j.excerpt}?</blockquote>}
+                        {j.excerpt && <blockquote dir="auto">{j.excerpt}</blockquote>}
                         {!!j.projects?.length && (
                           <p>
                             {t("Discuss how you used|وضّح كيف استخدمت")}{" "}
@@ -920,6 +936,23 @@ export function Workspace() {
                     </h2>
                     {x.fit && (
                       <>
+                        {x.fit.eligibility && x.fit.points && (
+                          <details>
+                            <summary>{t("Eligibility and score breakdown|الأهلية وتفاصيل الدرجة")}</summary>
+                            <p>{t({
+                              pass: "Eligible on available evidence|مؤهل وفق الأدلة المتاحة",
+                              fail: "Excluded by a requirement|مستبعد بسبب أحد المتطلبات",
+                              unknown: "Eligibility needs review|الأهلية تحتاج إلى مراجعة",
+                            }[x.fit.eligibility as "pass" | "fail" | "unknown"] || "Review|مراجعة")}</p>
+                            <ul>
+                              <li>{t("Core skills|المهارات الأساسية")} · {x.fit.points.core}/50</li>
+                              <li>{t("Dated experience|الخبرة المؤرخة")} · {x.fit.points.experience}/20</li>
+                              <li>{t("Preferred skills|المهارات المفضلة")} · {x.fit.points.preferred}/15</li>
+                              <li>{t("Work preferences|تفضيلات العمل")} · {x.fit.points.preferences}/10</li>
+                              <li>{t("Industry|القطاع")} · {x.fit.points.industry}/5</li>
+                            </ul>
+                          </details>
+                        )}
                         <p>
                           {t("Evidence|الأدلة")} · {tr(x.fit.confidence)} ·{" "}
                           {x.fit.have.join(", ") || "—"}
@@ -943,6 +976,10 @@ export function Workspace() {
                         )}
                       </>
                     )}
+                    {x.decision === "Candidate" && x.fit?.eligibility === "pass" && (
+                      <OutreachDraft key={x.id} opportunity={x} api={api} t={t} ar={ar} />
+                    )}
+                    {page === 3 && data.features?.cv === true && <ResumeStudio opportunity={x.id} api={api} t={t} ar={ar} />}
                     <details>
                       <summary>
                         {tr(x.status)} ·{" "}
@@ -1017,6 +1054,7 @@ export function Workspace() {
           </>
         )}
       </article>
+      {data.features?.cv === true && <WorkspaceHelp api={api} ar={ar} t={t} go={go} supportEmail={data.supportEmail} />}
     </Shell>
   );
 }

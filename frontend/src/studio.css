@@ -1303,3 +1303,52 @@ progress::-webkit-progress-value {
     min-height: 44px;
   }
 }
+
+.access .secret button {
+  inset-block: 2px;
+  inset-inline-end: 3px;
+  width: 43px;
+  min-height: 0;
+  background: transparent;
+}
+.access .secret button:hover {
+  background: var(--soft);
+}
+.access .gate .word .mark svg {
+  color: white;
+}
+.gate .word {
+  color: var(--ink);
+}
+.access .gate input:focus-visible {
+  outline-color: var(--action);
+}
+.access [role="alert"] {
+  color: var(--error);
+}
+.intro .word {
+  margin-block-end: 24px;
+}
+.studio button:focus-visible,
+.access button:focus-visible {
+  outline-offset: -3px;
+}
+.studio .primary:focus-visible,
+.access .primary:focus-visible,
+.destructive:focus-visible {
+  outline-color: white;
+}
+@media (max-width: 700px) {
+  .gate input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .studio .popup[open] {
+    transition:
+      opacity 150ms,
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+    opacity: 1;
+  }
+}

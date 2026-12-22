@@ -138,6 +138,9 @@ export async function account(
         ...(await sessionData(db, a)),
         email: a.email,
         items: await db`select kind,body,created from workspace.items`,
+        masterRevisions: await db`select id,filename,document,created from workspace.cv_revisions order by created`,
+        confirmedClaims: await db`select id,revision,kind,start_at,span_length,confirmed from workspace.cv_claims order by confirmed`,
+        outreachDrafts: await db`select opportunity,subject,body,revision,opened,self_reported_sent,updated from workspace.outreach_drafts order by updated`,
         activities:
           await db`select created,opportunity,status,note from activities`,
         reminders: await db`select due,opportunity,closed from followups`,
@@ -320,7 +323,14 @@ async function review(db: DB, env: Env, rules: any, name: string) {
     await db`select summary,reviewed from workspace.project_reviews where fingerprint=${key}`;
   if (existing) return reply(existing);
   const [ticket] =
-    await db`insert into radar_usage(provider) select 'workers-ai' where (select count(*) from radar_usage where started>now()-interval '24 hours')<${rules.aiLimit} and (select coalesce(sum(calls),0) from public.radar_ops)<12 on conflict do nothing returning id`;
+    await db`with budget as (
+      insert into public.radar_ai_budget(day,reserved)
+      select (now() at time zone 'UTC')::date,1
+      where (select count(*) from radar_usage where started>now()-interval '24 hours')<${rules.aiLimit}
+      on conflict(day) do update set reserved=radar_ai_budget.reserved+1
+      where radar_ai_budget.reserved<12 returning day
+    )
+    insert into radar_usage(provider) select 'workers-ai' from budget on conflict do nothing returning id`;
   if (!ticket) return fail(429, "quota");
   try {
     const fields = [

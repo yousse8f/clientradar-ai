@@ -1,14 +1,6 @@
 import { Brand } from "./Studio";
 import { useState, useEffect } from "react";
-import {
-  Radar,
-  Eye,
-  EyeOff,
-  ArrowRight,
-  LoaderCircle,
-  Sun,
-  Moon,
-} from "lucide-react";
+import { Eye, EyeOff, ArrowRight, LoaderCircle, Sun, Moon } from "lucide-react";
 const titles: Record<string, string> = {
   login: "Welcome back|أهلًا بعودتك",
   register: "Create your account|أنشئ حسابك",
@@ -197,10 +189,7 @@ export function Access({ api, t, lang, expired, refresh }: any) {
             void send(mode, Object.fromEntries(new FormData(e.currentTarget)));
           }}
         >
-          <div className="word">
-            <Radar />
-            ClientRadar AI
-          </div>
+          <Brand />
           <h1>{t(titles[mode])}</h1>
           {mode === "link" && (
             <p>
@@ -321,7 +310,11 @@ export function Access({ api, t, lang, expired, refresh }: any) {
                     />
                     <button
                       type="button"
-                      aria-label={t("Show password|عرض كلمة المرور")}
+                      aria-label={t(
+                        visible
+                          ? "Hide password|إخفاء كلمة المرور"
+                          : "Show password|عرض كلمة المرور",
+                      )}
                       aria-pressed={visible}
                       onClick={() => show(!visible)}
                     >
@@ -458,7 +451,7 @@ export function Onboard({ api, t, done }: any) {
           void save(new FormData(e.currentTarget));
         }}
       >
-        <Radar />
+        <Brand />
         <h1>{t("Set up your workspace|إعداد مساحة العمل")}</h1>
         <p>
           {t(

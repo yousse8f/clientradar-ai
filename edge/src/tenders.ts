@@ -1,8 +1,8 @@
-import { request } from "./network.ts";
+import { sourceJson } from "./network.ts";
 import type { DB } from "./index.ts";
 
 const focus =
-  /\b(devops|web application development|mobile app(?:lication)? development|développement web|web development|api integration|drupal developers|backend development|full.stack|cloud infrastructure|mobile application|application development|business automation)\b/i;
+  /\b(devops|web application development|mobile app(?:lication)? development|dÃ©veloppement web|web development|api integration|drupal developers|backend development|full.stack|cloud infrastructure|mobile application|application development|business automation)\b/i;
 function compact(date: Date) {
   return date.toISOString().slice(0, 10).replaceAll("-", "");
 }
@@ -58,7 +58,7 @@ export async function scan(db: DB, j: any) {
     " AND publication-date >= " +
     compact(new Date(+now - 30 * day)) +
     " AND notice-type IN (cn-standard)";
-  const r = await request("https://api.ted.europa.eu/v3/notices/search", {
+  const { notices } = await sourceJson("https://api.ted.europa.eu/v3/notices/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -78,9 +78,6 @@ export async function scan(db: DB, j: any) {
       scope: "ACTIVE",
     }),
   });
-  if (!r.ok) throw Error("HTTP " + r.status);
-  if (Number(r.headers.get("content-length")) > 2500000) throw Error();
-  const { notices } = (await r.json()) as any;
   if (!Array.isArray(notices) || notices.length > 50) throw Error();
   const hits = notices
     .map((x) => tender(x, now.toISOString().slice(0, 10)))
@@ -105,7 +102,7 @@ update radar_queue set state='complete',result=jsonb_build_object('received',${n
 export function supportedScope(scope: string, quote: string) {
   const supported: Record<string, RegExp> = {
     development:
-      /develop|d�velopp|desenvolv|entwickl|programmi|software creation|cod(e|ing)/i,
+      /develop|dï¿½velopp|desenvolv|entwickl|programmi|software creation|cod(e|ing)/i,
     infrastructure:
       /infrastr|devops|cloud|hosting|kubernetes|server|container|network/i,
     consulting: /consult|conseil|beratung|advisory|consultoria/i,

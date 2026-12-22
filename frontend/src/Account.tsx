@@ -304,6 +304,10 @@ export function Account({
                     work: [],
                     ...profile,
                     ...changes,
+                    evidenceConfirmed:
+                      changes.title === undefined || changes.title === profile.title
+                        ? profile.evidenceConfirmed
+                        : false,
                   });
                   await save("preferences", { timezone });
                 });

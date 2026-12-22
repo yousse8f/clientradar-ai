@@ -60,11 +60,13 @@ export function Modal({
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
+    d.querySelector<HTMLInputElement>(".searchBox")?.focus();
     return () => d.close();
   }, []);
   return (
     <dialog
       ref={ref}
+      aria-label={title}
       className={"studio popup " + (wide ? "wide" : "")}
       onCancel={(e) => {
         e.preventDefault();
@@ -297,6 +299,7 @@ export function Shell({
       </nav>
       <footer>
         {nav(10)}
+        {data.features?.cv === true && nav(15)}
         <button className="identity" onClick={() => navigate(10)} title={name}>
           <Avatar data={data} />
           <span>
@@ -408,7 +411,16 @@ export function Shell({
               <ChevronDown />
             </button>
             {pop && !["drawer", "find"].includes(pop) && (
-              <div className="fly">
+              <div
+                className="fly"
+                onBlur={(e) => {
+                  if (
+                    e.relatedTarget &&
+                    !top.current?.contains(e.relatedTarget as Node)
+                  )
+                    close();
+                }}
+              >
                 {pop === "user" && (
                   <>
                     <div className="accountName">
@@ -517,6 +529,7 @@ export function Shell({
           >
             <input
               className="searchBox"
+              aria-label={t("Search workspace|البحث في مساحة العمل")}
               autoFocus
               type="search"
               value={term}

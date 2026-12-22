@@ -90,167 +90,260 @@ export function target(title: string) {
     )
   );
 }
+export const matchingVersion = 3;
+type Eligibility = "pass" | "fail" | "unknown";
+type Work = {
+  name?: string;
+  responsibilities?: string;
+  evidence?: string;
+  technologies?: string;
+  industry?: string;
+  started?: string;
+  ended?: string;
+};
+type Profile = {
+  evidenceConfirmed?: boolean;
+  title?: string;
+  employment?: string;
+  remote?: string;
+  languages?: string;
+  work?: Work[];
+  claims?: ConfirmedClaim[];
+};
+
+export type ConfirmedClaim = { id: string; kind: string; evidence: string };
+
+export function claimsForMatching(claims: ConfirmedClaim[]): Work[] {
+  return claims
+    .filter((claim) =>
+      [
+        "skill",
+        "employment",
+        "freelance",
+        "project",
+        "responsibility",
+        "achievement",
+      ].includes(claim.kind),
+    )
+    .map((claim) => {
+      const range = claim.evidence.match(
+        /\b(\d{4}-\d{2})\s*(?:–|—|to| - )\s*(\d{4}-\d{2}|present|current)\b/i,
+      );
+      return {
+        name: claim.evidence.slice(0, 160),
+        responsibilities: claim.evidence,
+        evidence: claim.id,
+        started: range?.[1],
+        ended: range?.[2] && /^\d/.test(range[2]) ? range[2] : undefined,
+      };
+    });
+}
+
+function months(project: Work[]) {
+  const covered = new Set<number>();
+  const now = new Date();
+  const current = now.getUTCFullYear() * 12 + now.getUTCMonth();
+  const parse = (value?: string) =>
+    value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+      ? Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1
+      : NaN;
+  for (const { started, ended } of project) {
+    const start = parse(started),
+      end = ended ? parse(ended) : current;
+    if (start < current - 720 || end > current) continue;
+    for (let month = start; month <= end; month++) covered.add(month);
+  }
+  return covered.size;
+}
+
+function proven(project: Work) {
+  // A technology tag alone does not demonstrate its use.
+  return skills(
+    (project.responsibilities || "")
+      .split(/[\n.;]/)
+      .filter(
+        (line) =>
+          !/\b(no|not|never|without|learning|plan(?:ned)? to|familiar with)\b/i.test(
+            line,
+          ),
+      )
+      .join(" "),
+  );
+}
+
 export function match(
   title: string,
   location: string,
   body: string,
   category: string,
-  p: any,
+  profile: Profile,
 ) {
   const text = title + " " + body;
   const kind =
     category === "job"
-      ? /\b(contract(or)?|freelance)\b/i.test(title)
+      ? /\b(contract(?:or)?|freelance)\b/i.test(text)
         ? "contract"
         : "employment"
       : category;
-  const work = (p.work || []).filter(
-    (w: any) => w.responsibilities?.trim() && w.evidence?.trim(),
+  const required = new Set<string>();
+  const preferred = new Set<string>();
+  const reasons = new Set<string>();
+  let eligibility: Eligibility = "pass";
+  function check(state: Eligibility, reason: string) {
+    if (state === "pass") return;
+    if (eligibility !== "fail") eligibility = state;
+    reasons.add(reason);
+  }
+
+  const verifiedClaims = claimsForMatching(profile.claims || []);
+  const documentedWork = (profile.work || []).filter(
+    (item) => item?.responsibilities?.trim() && item.evidence?.trim(),
   );
-  const demonstrated = skills(
-    work.map((w: any) => w.technologies + " " + w.responsibilities).join(" ") +
-      " " +
-      (p.versions || [])
-        .filter((v: any) => v.active)
-        .map((v: any) => v.skills)
-        .join(" "),
-  );
-  const required = skills(
-    title +
-      " " +
-      body
-        .split(/[\n;]|\. /)
-        .filter(
-          (x) =>
-            /\b(must|required|mandatory|essential|proficien\w*|experience (?:with|in)|strong knowledge|expertise in)\b/i.test(
-              x,
-            ) &&
-            !/\b(optional|preferred|bonus|nice to have|not required)\b/i.test(
-              x,
-            ),
-        )
-        .join(" "),
-  );
-  const missing = required.filter((s) => !demonstrated.includes(s));
-  const have = required.filter((s) => demonstrated.includes(s));
-  const projects = work
-    .filter((w: any) =>
-      skills(w.technologies + " " + w.responsibilities).some((x) =>
-        have.includes(x),
-      ),
-    )
-    .map((w: any) => w.name);
-  const reasons: string[] = [];
-  if (!["employment", "contract", "freelance", "request"].includes(kind))
-    reasons.push("Research only");
-  if (!body.trim()) reasons.push("Requirements unknown");
-  if (
-    /\b(staff|principal|lead|architect)\b/i.test(title) &&
-    !work.some((w: any) =>
-      /\b(led|architected|managed)\b/i.test(w.responsibilities),
-    )
-  )
-    reasons.push("Check leadership");
-  if (
-    /\b(must|required|mandatory|essential)\b/i.test(body) &&
-    body
-      .split(/[\n;]|\. /)
-      .some(
-        (x) =>
-          /\b(must|required|mandatory|essential)\b/i.test(x) &&
-          !skills(x).length,
+  const confirmed =
+    !!profile.title?.trim() &&
+    (profile.evidenceConfirmed === true ||
+      verifiedClaims.some((claim) => proven(claim).length));
+  const work = [
+    ...(profile.evidenceConfirmed === true ? documentedWork : []),
+    ...verifiedClaims,
+  ];
+  const demonstrated = new Set(confirmed ? work.flatMap(proven) : []);
+  const years = [
+    ...body.matchAll(
+      /\b(\d{1,2})\+?\s+years?\s+(?:of\s+)?(?:relevant\s+)?experience\b/gi,
+    ),
+  ].reduce((max, [, n]) => Math.max(max, Number(n)), 0);
+
+  for (const clause of body
+    .split(/[\n;!?]|\.\s+/)
+    .map((value) => value.trim())) {
+    if (!clause) continue;
+    const wants = /\b(preferred|optional|bonus|nice to have)\b/i.test(clause);
+    const needs =
+      /\b(must|required|mandatory|essential|minimum|at least|proficien\w*|experience (?:with|in)|strong knowledge|expertise|qualifications?)\b/i.test(
+        clause,
+      );
+    const names = skills(clause);
+    if (wants) {
+      for (const name of names) preferred.add(name);
+      if (needs) check("unknown", "Check other requirements");
+      continue;
+    }
+    if (!needs) continue;
+    for (const name of names) required.add(name);
+    let remainder = clause;
+    for (const name of names)
+      remainder = remainder.replace(
+        new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
+        "",
+      );
+    remainder = remainder
+      .replace(
+        /\b(\d{1,2}\+?\s+years?\s+(?:of\s+)?(?:relevant\s+)?experience|must|know|be|have|required|mandatory|essential|minimum|at least|with|in|and|a|the|experience|proficiency|strong knowledge|expertise|is|are)\b/gi,
+        "",
       )
-  )
-    reasons.push("Check other requirements");
-  if (!target(title)) reasons.push("Outside focus");
-  if (!required.length) reasons.push("Requirements unknown");
-  if (missing.length) reasons.push("Missing evidence");
-  if (!projects.length) reasons.push("No supporting project");
+      .replace(/[\s,.:+]/g, "");
+    if (remainder || (!names.length && !years))
+      check("unknown", "Check other requirements");
+  }
+
+  const have = [...required].filter((skill) => demonstrated.has(skill));
+  const missing = [...required].filter((skill) => !demonstrated.has(skill));
+  const projects = work.filter((project) =>
+    proven(project).some((skill) => have.includes(skill)),
+  );
+  const relevantMonths = months(projects);
+  if (!confirmed || !demonstrated.size)
+    check("unknown", "Confirm professional evidence");
+  if (!required.size) check("unknown", "Requirements unknown");
+  if (missing.length) check("unknown", "Missing evidence");
   if (
     !/\b(worldwide|globally remote|anywhere in the world|remote anywhere)\b/i.test(
-      location ||
-        body.match(
-          /(?:work|remote|hire|hiring).{0,40}(?:worldwide|anywhere in the world)/i,
-        )?.[0] ||
-        "",
+      location,
     ) ||
-    /\bonly\b|resid|must be based|authorization|hybrid|on.site|remote\s*[-,( ]+(?:US|EU|UK|Canada|EMEA|APAC|Americas)\b/i.test(
+    /\b(only|exclusively|citizens?\w*|residen\w*|visa|sponsor\w*|eligible|eligibility|authorization|right to work|based in|hybrid|on.site|timezone|time zone)\b/i.test(
       location + " " + body,
+    ) ||
+    /\b(US|USA|UK|EU|EMEA|APAC|Canada|Australia|New Zealand|United States|United Kingdom)\b/i.test(
+      location,
     )
   )
-    reasons.push("Check eligibility");
-  const years = Math.max(
-    0,
-    ...Array.from(
-      text.matchAll(
-        /\b(\d{1,2})\+? years?(?: of)?(?: relevant| professional| hands.on| commercial| industry| software| engineering| development)* experience/gi,
-      ),
-      (m) => Number(m[1]),
+    check("unknown", "Check eligibility");
+  if (
+    /\b(fluen\w*|native speaker|language proficiency|language skills|bilingual)\b/i.test(
+      body,
+    )
+  )
+    check("unknown", "Check language requirements");
+  if (years && relevantMonths < years * 12)
+    check("unknown", "Check experience");
+  if (/\b\d+\+?\s+years?\b/i.test(body) && !years)
+    check("unknown", "Check experience");
+  if (/\b(senior|staff|principal|lead|architect)\b/i.test(title) && !years)
+    check("unknown", "Check seniority");
+  const kinds = (profile.employment || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if ((kinds.length && !kinds.includes(kind)) || profile.remote === "no")
+    check("fail", "Work preference");
+  if (
+    !target(title) ||
+    !["employment", "contract", "freelance", "request"].includes(kind)
+  )
+    check("fail", "Outside focus");
+
+  const ratio = (earned: number, total: number, weight: number) =>
+    total ? Math.round(weight * Math.min(earned / total, 1)) : 0;
+  const state = eligibility as Eligibility;
+  const points = {
+    core: ratio(have.length, required.size, 50),
+    experience: ratio(relevantMonths, years * 12, 20),
+    preferred: ratio(
+      [...preferred].filter((skill) => demonstrated.has(skill)).length,
+      preferred.size,
+      15,
     ),
-  );
-  if (
-    /\bsenior\b/i.test(title) &&
-    !years &&
-    !/\b(senior|staff|lead|principal)\b/i.test(p.title || "")
-  )
-    reasons.push("Check seniority");
-  if (years && (!p.years || p.years < years)) reasons.push("Check experience");
-  if (
-    (p.employment && !p.employment.split(",").includes(kind)) ||
-    p.remote === "no"
-  )
-    reasons.push("Work preference");
-  for (const lang of [
-    "English",
-    "French",
-    "German",
-    "Spanish",
-    "Arabic",
-    "Japanese",
-    "Portuguese",
-    "Dutch",
-    "Italian",
-  ])
-    if (
-      new RegExp(
-        "(fluent|native|required|proficient).{0,25}" +
-          lang +
-          "|" +
-          lang +
-          ".{0,20}(required|fluency)",
-        "i",
-      ).test(text) &&
-      !p.languages?.toLowerCase().includes(lang.toLowerCase())
-    )
-      reasons.push(lang);
-  const industry = work.some(
-    (w: any) =>
-      w.industry?.length > 3 &&
-      body.toLowerCase().includes(w.industry.toLowerCase()),
-  );
-  if (!years && /\b\d+\+? years?\b/i.test(text))
-    reasons.push("Check experience");
-  const score =
-    !target(title) || !have.length
-      ? 0
-      : Math.min(
-          missing.length ? 35 : reasons.length ? 55 : 95,
-          Math.round((60 * have.length) / required.length) +
-            (projects.length ? 25 : 0) +
-            (industry ? 10 : 0),
-        );
+    preferences:
+      confirmed && state !== "fail"
+        ? (kinds.includes(kind) ? 5 : 0) +
+          (profile.remote === "yes" && /worldwide|global/i.test(location)
+            ? 5
+            : 0)
+        : 0,
+    industry:
+      confirmed &&
+      projects.some(
+        (project) =>
+          project.industry &&
+          project.industry.length > 3 &&
+          body.toLowerCase().includes(project.industry.toLowerCase()),
+      )
+        ? 5
+        : 0,
+  };
   return {
+    version: matchingVersion,
     kind,
-    score,
+    eligibility: state,
+    points,
+    score:
+      !confirmed || state === "fail"
+        ? 0
+        : Object.values(points).reduce((sum, n) => sum + n, 0),
     have,
     missing,
-    projects,
-    reasons,
-    confidence: required.length && body.length > 200 ? "Documented" : "Limited",
-    decision: !target(title)
-      ? "Rejected"
-      : reasons.length
-        ? "Review"
-        : "Candidate",
+    projects: projects.map((project) => project.name).filter(Boolean),
+    reasons: [...reasons],
+    confidence:
+      confirmed && state === "pass" && projects.length
+        ? "Documented"
+        : "Limited",
+    decision:
+      state === "fail"
+        ? "Rejected"
+        : state === "unknown"
+          ? "Review"
+          : "Candidate",
   };
 }

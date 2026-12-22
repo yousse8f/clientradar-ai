@@ -1,6 +1,7 @@
 import { scan, supportedScope } from "./tenders.ts";
-import { request, reason } from "./network.ts";
-import { match, target, skills } from "./match.ts";
+import { request, reason, sourceJson, retryDelay } from "./network.ts";
+import { match, target, skills, matchingVersion } from "./match.ts";
+import { recruitmentChannel } from "./contacts.ts";
 import type { DB, Env } from "./index.ts";
 
 export async function enqueue(db: DB, manual: boolean, rules: any = {}) {
@@ -8,26 +9,26 @@ export async function enqueue(db: DB, manual: boolean, rules: any = {}) {
 select id,date_trunc('hour',now()) from (select id,checked from sources where enabled=1 and kind='greenhouse'
 union all select null::int,(select max(slot)::text from radar_queue where source is null)) sources where not (coalesce(id,0)=any(${rules.disabledSources || []}::int[])) and (case when id is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end)
 and not exists(select from radar_queue q where q.source is not distinct from sources.id and (q.state in ('queued','running','paused') or q.slot=date_trunc('hour',now())))
-and (${manual} or (select enabled from radar_control) and extract(hour from now() at time zone 'UTC') =any(${rules.hours || [1, 7, 13, 19]}::int[]))
+and (${manual} or extract(hour from now() at time zone 'UTC') =any(${rules.hours || [1, 7, 13, 19]}::int[]))
 order by checked nulls first,id limit greatest(0,least(3,${rules.discoveryLimit ?? 24}::int-(select count(*) from radar_queue where slot>now()-interval '24 hours'))) on conflict do nothing returning id`;
 }
 async function get(board: string, id = "") {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(board) || (id && !/^\d+$/.test(id)))
     throw Error();
-  const r = await request(
+  return sourceJson(
     "https://boards-api.greenhouse.io/v1/boards/" +
       board +
       "/jobs" +
       (id ? "/" + id : ""),
     {},
   );
-  if (!r.ok) throw Error("HTTP " + r.status);
-  if (Number(r.headers.get("content-length")) > 2500000) throw Error();
-  return (await r.json()) as any;
 }
 export async function shortlist(board: string) {
   const data = await get(board);
   if (!Array.isArray(data.jobs) || data.jobs.length > 2500) throw Error();
+  if (data.jobs.some((job: any) => !job || !Number.isSafeInteger(job.id) ||
+    typeof job.title !== "string" || typeof job.absolute_url !== "string"))
+    throw Error();
   const priority = (v: any) =>
     Number(/remote|worldwide|home based/i.test(v.location?.name)) +
     Number(
@@ -50,24 +51,41 @@ export async function shortlist(board: string) {
   };
 }
 export async function discover(db: DB, rules: any = {}) {
-  await db`update radar_queue set state='failed' where state='running' and lease<now() and attempt>=3`;
+  await db`update radar_queue set state='failed' where state in ('running','queued') and coalesce(lease,slot)<now() and attempt>=3`;
   const [j] =
     await db`update radar_queue q set state='running',attempt=attempt+1,lease=now()+interval '5 minutes'
-where q.id=(select id from radar_queue where not(coalesce(source,0)=any(${rules.disabledSources || []}::int[])) and (case when source is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end) and (source is null or source in(select id from sources where enabled=1 and kind='greenhouse')) and (state='queued' or state='running' and lease<now()) order by attempt,id for update skip locked limit 1) returning q.*,(select board from sources where id=q.source) board,(select company from sources where id=q.source) company`;
+where q.id=(select id from radar_queue where not(coalesce(source,0)=any(${rules.disabledSources || []}::int[])) and (case when source is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end) and (source is null or source in(select id from sources where enabled=1 and kind='greenhouse')) and attempt<3 and (state='queued' and (lease is null or lease<=now()) or state='running' and lease<now()) order by slot,id for update skip locked limit 1) returning q.*,(select board from sources where id=q.source) board,(select company from sources where id=q.source) company`;
   if (!j) return;
   try {
     if (j.source === null) return await scan(db, j);
     const { options, received } = await shortlist(j.board);
+    const [employer] = await db`select domain from companies where id=${j.company}`;
     const [limits] =
       await db`select count(*)::int n from opportunities where company=${j.company} and created::timestamptz>now()-interval '24 hours'`;
     let added = 0;
     const checked = new Date().toISOString();
     const urls = options.map((row: any) => row.absolute_url.split("?utm_")[0]);
     const previous =
-      await db`update opportunities set seen=${checked},listed=1 where company=${j.company} and url in (select jsonb_array_elements_text(${JSON.stringify(urls)}::jsonb)) and exists(select from radar_queue where id=${j.id} and state='running' and attempt=${j.attempt}) returning url`;
+      await db`with claim as (
+        select id from radar_queue where id=${j.id} and state='running' and attempt=${j.attempt} for update
+      ), active as (
+        select jsonb_array_elements_text(${JSON.stringify(urls)}::jsonb) url
+      ), closed as (
+        update opportunities o set listed=0 where o.company=${j.company} and o.listed=1 and ${received > 0}
+          and exists (select 1 from evidence e where e.opportunity=o.id and e.source=${j.source})
+          and not exists (select 1 from active where active.url=o.url) and exists (select 1 from claim)
+      )
+      update opportunities o set seen=${checked},listed=1 where o.company=${j.company}
+        and exists (select 1 from active where active.url=o.url) and exists (select 1 from claim)
+      returning o.url`;
     const known = new Set(previous.map((x) => x.url));
     const duplicates = known.size;
-    for (const row of options) {
+    const cursor = options.findIndex((row: any) => row.id === j.result?.last_ats_id);
+    const remaining = cursor < 0 ? options : [
+      ...options.slice(cursor + 1),
+      ...options.slice(0, cursor + 1),
+    ];
+    for (const row of remaining) {
       if (added >= 2 || limits.n + added >= 3) break;
       const url = row.absolute_url.split("?utm_")[0];
       if (known.has(url)) continue;
@@ -85,6 +103,7 @@ where q.id=(select id from radar_queue where not(coalesce(source,0)=any(${rules.
         .slice(0, 16000);
       const loc = String(row.location?.name || "").slice(0, 160);
       const title = row.title.slice(0, 250);
+      const channel = employer?.domain ? recruitmentChannel(detail.content, employer.domain) : null;
       const fingerprint =
         j.company + "|" + url + "|" + title.toLowerCase().trim();
       const saved =
@@ -94,22 +113,31 @@ select ${checked},${j.company},${title},${url},${loc},'Unknown','Unknown','job',
 legacy as (insert into scores(created,opportunity,total,breakdown,confidence,quality,priority)
 select ${checked},id,0,'{"Decision":"Review"}'::json,'Review','Listing','Low' from o),
 e as (insert into evidence(created,opportunity,source,url,body,digest) select ${checked},id,${j.source},url,${body},encode(sha256(convert_to(${body},'UTF8')),'hex') from o),
-k as (insert into contacts(created,company,channel,url,status,checked) select ${checked},company,url,url,'Published',${checked} from o on conflict do nothing) select id from o`;
+channels as (insert into public.job_channels(opportunity,address,role,source)
+  select id,${channel?.address ?? null},${channel?.role ?? null},url from o where ${!!channel}),
+checkpoint as (update radar_queue set result=coalesce(result,'{}'::jsonb)||jsonb_build_object('last_ats_id',${row.id}::int)
+  where id in(select id from locked))
+select id from o`;
       added += saved.length;
     }
-    await db`with done as (update radar_queue set state='complete',result=${JSON.stringify({ received, excluded: received - options.length, added, duplicates, eligible: options.length })}::jsonb where id=${j.id} and attempt=${j.attempt} and state='running' returning source)
+    await db`with done as (update radar_queue set state='complete',result=(coalesce(result,'{}'::jsonb)-'error')||${JSON.stringify({ received, excluded: received - options.length, added, duplicates, eligible: options.length })}::jsonb where id=${j.id} and attempt=${j.attempt} and state='running' returning source)
 update sources set checked=${checked} where id in(select source from done)`;
   } catch (error) {
-    await db`update radar_queue set result=jsonb_build_object('error',${reason(error)}::text),state=case when attempt>=3 then 'failed' else 'queued' end where id=${j.id} and state='running' and attempt=${j.attempt}`;
+    await db`update radar_queue set lease=now()+make_interval(secs=>${retryDelay(error,j.attempt)}),result=coalesce(result,'{}'::jsonb)||jsonb_build_object('error',${reason(error)}::text),state=case when attempt>=3 then 'failed' else 'queued' end where id=${j.id} and state='running' and attempt=${j.attempt}`;
   }
 }
-export async function rescore(db: DB, size = 6, tenant = false) {
+export async function rescore(db: DB, size = 6, tenant = false, lease?: string) {
   const [p] =
     await db`select details,revision from profiles cross join radar_control where owner=1`;
+  if (!p) return 0;
+  const claims = tenant ? await db`select c.id,c.kind,substr(d.document,c.start_at,c.span_length) evidence
+    from workspace.cv_claims c join workspace.cv_revisions d on d.tenant=c.tenant and d.id=c.revision
+    where d.id=(select id from workspace.cv_revisions order by created desc,id desc limit 1)
+    order by c.start_at limit 200` : [];
   const rows =
     await db`select o.id,title,location,category,left(e.body,8000) body from opportunities o left join radar_fit f on o.id=f.opportunity
 left join lateral(select body from evidence where opportunity=o.id order by id desc limit 1)e on true
-where f.revision is distinct from ${p.revision} order by o.listed desc, o.id desc limit ${size}`;
+where o.listed=1 and (f.revision is distinct from ${p.revision} or f.fit->>'version' is distinct from ${String(matchingVersion)}) order by o.listed desc, o.id desc limit ${size}`;
   if (!rows.length) return 0;
   const batch = rows.map((o) => ({
     id: o.id,
@@ -118,15 +146,17 @@ where f.revision is distinct from ${p.revision} order by o.listed desc, o.id des
       o.location || "",
       o.body || "",
       o.category,
-      p.details || {},
+      { ...p.details, claims },
     ),
   }));
   if (tenant)
-    await db`insert into radar_fit(opportunity,revision,fit) select id,${p.revision},fit from jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) as x(id integer, fit jsonb)
-on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit,checked=now(),analysis=null where radar_fit.revision<excluded.revision`;
+    await db`with claim as (select revision from radar_control where revision=${p.revision}
+      and (${lease ?? null}::uuid is null or score_lease=${lease ?? null}::uuid and score_after>now()) for update)
+insert into radar_fit(opportunity,revision,fit) select id,claim.revision,fit from claim cross join jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) as x(id integer, fit jsonb)
+on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit,checked=now(),analysis=null where radar_fit.revision<=excluded.revision`;
   else
-    await db`insert into radar_fit(opportunity,revision,fit) select id,${p.revision},fit from jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) as x(id integer, fit jsonb)
-on conflict(opportunity) do update set revision=excluded.revision,fit=excluded.fit,checked=now(),analysis=null where radar_fit.revision<excluded.revision`;
+    await db`insert into radar_fit(opportunity,revision,fit) select id,${p.revision},fit from radar_control cross join jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) as x(id integer, fit jsonb) where radar_control.revision=${p.revision}
+on conflict(opportunity) do update set revision=excluded.revision,fit=excluded.fit,checked=now(),analysis=null where radar_fit.revision<=excluded.revision`;
   return rows.length;
 }
 export function prompt(body: string, have: string[]) {
@@ -181,15 +211,25 @@ export async function qualify(
   rules: any = {},
 ) {
   let [item] =
-    await db`select f.*,o.title,(select left(body,8000) from evidence where opportunity=o.id order by id desc limit 1) body from radar_fit f join opportunities o on o.id=f.opportunity cross join radar_control c where ${rules.remote !== false} and c.ai and c.revision=f.revision and o.status<>'Archived' and f.analysis is null and (select count(*) from radar_usage u where u.opportunity=o.id and started>now()-interval '24 hours')<3 and fit->>'decision'='Candidate' and listed=1 and seen::timestamptz>now()-interval '7 days' order by checked limit 1`;
+    await db`select f.*,o.title,(select left(body,8000) from evidence where opportunity=o.id order by id desc limit 1) body from radar_fit f join opportunities o on o.id=f.opportunity cross join radar_control c where ${rules.remote !== false} and c.ai and c.revision=f.revision and o.status<>'Archived' and f.analysis is null and (select count(*) from radar_usage u where u.opportunity=o.id and started>now()-interval '24 hours')<3 and fit->>'decision' in ('Candidate','Review') and fit->>'version'=${String(matchingVersion)} and jsonb_array_length(fit->'have')>0 and listed=1 and seen::timestamptz>now()-interval '7 days' order by case when fit->>'decision'='Candidate' then 0 else 1 end,checked limit 1`;
   if (!item && !tenant && rules.freelance !== false)
     [item] =
       await db`select notice,excerpt body from radar_tenders t cross join radar_control c where c.ai and deadline>current_date and t.checked>now()-interval '7 days' and analysis is null and (select count(*) from radar_usage u where u.notice=t.notice and started>now()-interval '24 hours')<3 order by deadline limit 1`;
-  if (!item?.body) return;
+  if (!item?.body) return false;
   const provider = env.GROQ_KEY ? "groq" : "workers-ai";
   const [ticket] =
-    await db`insert into radar_usage(provider,opportunity,notice) select ${provider},${item.opportunity ?? null},${item.notice ?? null} where (select count(*) from radar_usage where started>now()-interval '24 hours')<${env.AI_LIMIT ?? 12} and not exists(select from radar_usage where started>now()-interval '2 minutes') on conflict do nothing returning id`;
-  if (!ticket) return;
+    await db`with budget as (
+      insert into public.radar_ai_budget(day,reserved)
+      select (now() at time zone 'UTC')::date,1
+      where (select count(*) from radar_usage where started>now()-interval '24 hours')<${env.AI_LIMIT ?? 12}
+        and not exists(select from radar_usage where started>now()-interval '2 minutes')
+      on conflict(day) do update set reserved=radar_ai_budget.reserved+1
+      where radar_ai_budget.reserved<12 returning day
+    )
+    insert into radar_usage(provider,opportunity,notice)
+    select ${provider},${item.opportunity ?? null},${item.notice ?? null} from budget
+    on conflict do nothing returning id`;
+  if (!ticket) return false;
   let tokens: number | null = null;
   try {
     const { lines, input } = prompt(item.body, item.fit?.have ?? []);
@@ -258,7 +298,7 @@ export async function qualify(
       };
       await db`with used as(update radar_usage set tokens=${result.usage?.total_tokens ?? null},status='ok',remaining=${remaining} where id=${ticket.id})
 update radar_tenders set analysis=${JSON.stringify(analysis)}::jsonb where notice=${item.notice} and excerpt=${item.body}`;
-      return;
+      return true;
     }
     const analysis = validate(
       result.response ?? result.choices?.[0]?.message?.content,
@@ -266,7 +306,9 @@ update radar_tenders set analysis=${JSON.stringify(analysis)}::jsonb where notic
     );
     if (
       analysis.decision === "support" &&
-      !skills(analysis.quote).some((skill) => item.fit.have.includes(skill))
+      (item.fit.eligibility !== "pass" ||
+        /\b(not|never|without|optional|preferred)\b/i.test(analysis.quote) ||
+        !skills(analysis.quote).some((skill) => item.fit.have.includes(skill)))
     )
       analysis.decision = "review";
     await db`with used as(update radar_usage set tokens=${result.usage?.total_tokens ?? null},status='ok',remaining=${remaining} where id=${ticket.id})
@@ -274,4 +316,5 @@ update radar_fit set analysis=${JSON.stringify({ ...analysis, provider })}::json
   } catch (error) {
     await db`update radar_usage set status='error',failure=${reason(error)},tokens=${tokens} where id=${ticket.id}`;
   }
+  return true;
 }

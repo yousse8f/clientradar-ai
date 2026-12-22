@@ -19,6 +19,9 @@ export async function acceptance(client, env) {
   );
   await client.query(accountSql);
   await client.query(accountSql);
+  const orchestration = readFileSync(new URL("orchestration.sql", import.meta.url), "utf8");
+  await client.query(orchestration);
+  await client.query(orchestration);
   await client.query("set role radar_v3");
   function db(parts, ...args) {
     const query = {
@@ -189,6 +192,33 @@ export async function acceptance(client, env) {
   });
   assert.equal((await run(a, "profile")).work[0].name, "private");
   assert.deepEqual(await run(b, "profile"), {});
+  const master = await run(a, "cv/revisions", {
+    filename: "fixture.txt", text: "Backend Engineer\nBuilt a Python service",
+  }, 201);
+  const claim = { revision: master.id, start: 18, length: 22, kind: "project" };
+  const confirmed = await run(a, "cv/claims", claim, 201);
+  assert.equal((await run(a, "cv/claims"))[0].evidence, "Built a Python service");
+  const resume = await run(a, "resumes/1", { action:"create", claims:[confirmed.id] }, 201);
+  assert.deepEqual((await run(b, "resumes/1")).versions, []);
+  await run(b, "resumes/1", {action:"create",claims:[confirmed.id]}, 422);
+  await run(b, "resumes/1", {action:"approve",id:resume.id}, 409);
+  await run(a, "resumes/1", {action:"approve",id:resume.id});
+  assert.equal((await run(a, "resumes/1")).versions[0].facts[0].evidence, "Built a Python service");
+  await run(a, "support", {kind:"problem",message:"Synthetic support report"}, 201);
+  assert.deepEqual(await run(b, "support"), []);
+  assert.equal((await run(a, "support")).length, 1);
+  assert.deepEqual(await run(b, "cv/revisions"), []);
+  assert.deepEqual(await run(b, "cv/claims"), []);
+  await run(b, "cv/claims", claim, 422);
+  await run(b, "cv/revoke", { id: confirmed.id }, 404);
+  await run(b, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" }, 409);
+  await local(a)`insert into radar_fit(opportunity,revision,fit) select 1,revision,'{"eligibility":"pass","version":2}'::jsonb from radar_control on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit`;
+  const draft = await run(a, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" });
+  assert.equal(await run(b, "outreach/1"), null);
+  await run(b, "outreach/1", { action: "opened", revision: draft.revision }, 409);
+  const opened = await run(a, "outreach/1", { action: "opened", revision: draft.revision });
+  assert.ok(opened.opened);
+  assert.equal(opened.self_reported_sent, null);
   assert.equal((await run(a, "account/export")).profile.work.length, 1);
   await run(b, "account/review", { name: "private" }, 404);
   env.AI = {

@@ -475,3 +475,16 @@ button:active {
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
+.workspace-help {
+  position: fixed;
+  z-index: 8;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  min-block-size: 44px;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.v3:has(.workspace-help) article {
+  padding-block-end: 72px;
+}

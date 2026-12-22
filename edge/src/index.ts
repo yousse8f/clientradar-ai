@@ -1,4 +1,10 @@
+import { matchingVersion } from "./match.ts";
 import { account, track, preferencesFor } from "./account.ts";
+import { careerDocuments } from "./documents.ts";
+import { outreach } from "./outreach.ts";
+import { companyDirectory } from "./company-discovery.ts";
+import { workspaceChat } from "./agents.ts";
+import { resumeStudio } from "./resume.ts";
 import { admin } from "./admin.ts";
 import { connectGoogle, googleCallback } from "./google.ts";
 import {
@@ -11,13 +17,16 @@ import {
   fail,
   type Actor,
 } from "./platform.ts";
-import { schedule, queue, work } from "./scheduler.ts";
+import { schedule, queue, work, scorePending } from "./scheduler.ts";
 import { supportedScope } from "./tenders.ts";
 import { neon } from "@neondatabase/serverless";
+import { z } from "zod";
 import { auth, principal, token } from "./auth.ts";
 import { discover, enqueue, rescore } from "./jobs.ts";
 export type Env = {
   APP_ORIGIN?: string;
+  SUPPORT_EMAIL?: string;
+  WORKER_VERSION?: { id: string; tag: string };
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   ADMIN_ORIGIN?: string;
@@ -100,14 +109,37 @@ export async function api(
   const url = new URL(req.url),
     route = url.pathname.slice(5),
     arg = url.searchParams;
-  const [guard] = await db`select count(*)::int n,min(id) first_id from users`;
-  if (guard.n !== 1 || guard.first_id !== 1) return json(null, 403);
+  if (!actor || actor.legacy) {
+    const [guard] = await db`select count(*)::int n,min(id) first_id from users`;
+    if (guard.n !== 1 || guard.first_id !== 1) return json(null, 403);
+  }
   const tenant = !!actor && !actor.legacy;
   if (actor) {
     if (arg.has("tenant") || arg.has("owner") || arg.has("userId"))
       return fail(403, "scope");
     if (route === "account" || route.startsWith("account/"))
       return account(req, db, env, actor, rules, route.slice(8) || "account");
+    if (route.startsWith("cv/"))
+      return rules.cv ? careerDocuments(req, db, route, env, rules) : fail(403, "feature");
+    if (route.startsWith("outreach/"))
+      return rules.remote ? outreach(req, db, route.slice(9), env, rules) : fail(403, "feature");
+    if (route === "discovery/companies")
+      return rules.discovery && rules.startup ? companyDirectory(req, db) : fail(403, "feature");
+    if (route === "assistant")
+      return workspaceChat(req, db, env, rules);
+    if (route === "support") {
+      if(req.method==="GET") return json(await db`select id,kind,created from workspace.support_requests order by created desc limit 30`);
+      if(req.method!=="POST" || !req.headers.get("content-type")?.startsWith("application/json")) return fail(405,"method");
+      if(Number(req.headers.get("content-length")||Infinity)>9000) return fail(413,"body");
+      const input=z.strictObject({kind:z.enum(["problem","feature"]),message:z.string().trim().min(10).max(2000)}).safeParse(await req.json().catch(()=>null));
+      if(!input.success) return fail(422,"support");
+      const [created]=await db`insert into workspace.support_requests(kind,message)
+        select ${input.data.kind},${input.data.message} where (select count(*) from workspace.support_requests where created>now()-interval '1 day')<5
+        returning id`;
+      return created ? json(created,201) : fail(429,"quota");
+    }
+    if (route.startsWith("resumes/"))
+      return rules.cv && rules.remote ? resumeStudio(req, db, route.slice(8)) : fail(403, "feature");
     const feature: Record<string, string> = {
       reports: "reports",
       report: "reports",
@@ -184,9 +216,9 @@ count(*) filter(where fit->>'decision'='Review')::int review,
 count(*) filter(where fit->>'decision'='Candidate')::int candidate,
 count(*) filter(where fit is null)::int pending,
 count(*) filter(where fit->>'confidence'='Documented')::int documented,
-count(*) filter(where analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category in ('request','freelance'))::int leads,
-count(*) filter(where analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category='job')::int jobs
-from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control)`;
+count(*) filter(where fit->>'decision'='Candidate' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category in ('request','freelance'))::int leads,
+count(*) filter(where fit->>'decision'='Candidate' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' and category='job')::int jobs
+from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control) and fit->>'version'=${String(matchingVersion)}`;
       const [system] = await db`select *,
 (select count(*)::int from radar_queue where slot>now()-interval '24 hours') slots,
 (select count(*)::int from radar_queue where slot>now()-interval '24 hours' and state='failed') failed,
@@ -194,7 +226,7 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
 (select count(*) from radar_usage where started>now()-interval '24 hours')::int calls,(select count(*) from radar_usage where status='error' and started>now()-interval '24 hours')::int errors,(select sum(tokens) from radar_usage where started>now()-interval '24 hours') tokens,
 (select failure from radar_usage order by id desc limit 1) failure,(select remaining from radar_usage order by id desc limit 1) remaining from radar_control`;
       const queue =
-        await db`select q.*,coalesce(s.board,${tenant ? "Profile matching" : "EU · TED"}::text) board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
+        await db`select q.*,coalesce(s.board,${tenant ? "Profile matching" : "EU Â· TED"}::text) board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
       const sources =
         await db`select board,checked from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
       const [personal] = actor
@@ -228,7 +260,13 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
         system,
         queue,
         sources,
+        catalog: {
+          employers: metrics.companies,
+          feeds: sources.length,
+          qualified: metrics.jobs,
+        },
         email: actor?.email || env.OWNER_EMAIL,
+        supportEmail: z.email().max(254).safeParse(rules.supportEmail ?? env.SUPPORT_EMAIL).data ?? null,
         provider:
           rules.provider === "groq" && env.GROQ_KEY ? "Groq" : "Workers AI",
       });
@@ -260,7 +298,7 @@ from companies c cross join lateral (
 select max(seen) checked,json_agg(snapshot) listings from (
  select title,url,seen,fit->'projects' projects,fit->'have' have,fit->'missing' missing,
  (select left(body,280) from evidence where opportunity=o.id order by id desc limit 1) excerpt
- from opportunities o join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control)
+ from opportunities o join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control) and fit->>'version'=${String(matchingVersion)}
  where company=c.id and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived'
  and category='job' and fit->>'decision' in ('Review','Candidate') and fit->>'confidence'='Documented'
  order by (fit->>'score')::int desc,seen desc,id desc limit 2
@@ -283,13 +321,14 @@ order by c.name,c.id limit 13 offset ${offset}`,
       const prefs = actor ? (await preferencesFor(db)).preferences : {};
       return json(
         await db`with items as (select o.id,o.company,c.name,o.title,o.location,o.url,o.status,o.category,o.seen,o.listed,f.fit,f.analysis,
+(select jsonb_build_object('address',address,'role',role,'source',source,'checked',checked) from public.job_channels where opportunity=o.id and checked>now()-interval '7 days') contact,
 (select count(*) from unnest(string_to_array(${[prefs.countries, prefs.industries, prefs.specialization].filter(Boolean).join(",")},',')) as term where trim(term)<>'' and strpos(lower(concat_ws(' ',o.location,o.title,c.facts->>'country',c.facts->>'industry')),lower(trim(term)))>0) as preference_matches,
 case when o.listed=0 or o.seen::timestamptz<now()-interval '7 days' or o.seen is null then 'Historical' else coalesce(f.fit->>'decision','Pending') end decision,
 (select note from activities where opportunity=o.id order by id desc limit 1) note,
 (select due from followups where opportunity=o.id and closed=0 order by due limit 1) due
-from opportunities o join companies c on c.id=o.company left join radar_fit f on f.opportunity=o.id and f.revision=(select revision from radar_control)
+from opportunities o join companies c on c.id=o.company left join radar_fit f on f.opportunity=o.id and f.revision=(select revision from radar_control) and fit->>'version'=${String(matchingVersion)}
 where (${view}='crm' or (coalesce((fit->>'score')::int,0)>=${prefs.minimum || 0} and case ${prefs.category || "all"} when 'job' then category='job' when 'contract' then fit->>'kind'='contract' when 'freelance' then category='freelance' when 'startup' then category in ('launch','funding','directory') else true end)) and case when category='job' then ${rules.remote !== false}::boolean when category in ('request','freelance') then ${rules.freelance !== false}::boolean else ${rules.startup !== false}::boolean end and (o.title ilike ${search} or c.name ilike ${search}) and case ${view} when 'clients' then category='request' when 'freelance' then category='freelance' when 'jobs' then category='job' when 'contracts' then category='job' and fit->>'kind'='contract' when 'intel' then category in ('directory','funding','launch') when 'crm' then status<>'New' or exists(select from activities where opportunity=o.id) else true end),
-ranked as(select *,row_number() over(partition by company order by (fit->>'score')::int desc nulls last,id desc) pos from items where case when ${state}::text<>'' then decision=${state} when ${view}='crm' then true else decision in ('Candidate','Review') and status<>'Archived' end)
+ranked as(select *,row_number() over(partition by company order by (fit->>'score')::int desc nulls last,id desc) pos from items where case when ${state}::text<>'' then decision=${state} when ${view}='crm' then true else decision in ('Candidate','Review','Pending') and status<>'Archived' end)
 select * from ranked order by case when ${view}='crm' then due end nulls last,pos,preference_matches desc,(fit->>'score')::int desc nulls last,id desc limit 13 offset ${offset}`,
       );
     }
@@ -381,10 +420,9 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
         return json(null, 422);
       await db`with saved as(update profiles set details=${JSON.stringify(b)}::json where owner=1 and details::jsonb is distinct from ${JSON.stringify(b)}::jsonb returning owner),
 changed as(update radar_control set revision=revision+1 where exists(select from saved) returning revision)
-update radar_fit set revision=changed.revision,fit=fit||'{"have":[],"projects":[],"missing":[],"reasons":["Outside focus"]}'::jsonb from changed where fit->>'decision'='Rejected'`;
+select revision from changed`;
       if (!actor || (rules.discovery && rules.remote)) {
-        if (!tenant) ctx.waitUntil(rescore(db));
-        else if (await queue(db, rules)) ctx.waitUntil(work(db));
+        ctx.waitUntil(tenant ? scorePending(db) : rescore(db, 32));
       }
     } else if (route === "tender-note") {
       if (
@@ -464,10 +502,10 @@ insert into followups(created,opportunity,due,closed) select ${now},id,${b.due |
       ["paused", "queued", "cancelled"].includes(b.state)
     ) {
       const rows =
-        await db`update radar_queue set state=${b.state},attempt=case when state='failed' then 0 else attempt end where id=${b.id} and case ${b.state} when 'queued' then state in ('paused','failed') when 'paused' then state in ('running','queued') else state in ('running','queued','paused') end returning id`;
+        await db`update radar_queue set state=${b.state},attempt=case when state in ('failed','paused') then 0 else attempt end,lease=null where id=${b.id} and case ${b.state} when 'queued' then state in ('paused','failed') when 'paused' then state in ('running','queued') else state in ('running','queued','paused') end returning id`;
       if (!rows.length) return json(null, 409);
     } else if (route === "report") {
-      await db`insert into reports(created,period,data) select ${new Date().toISOString()},'snapshot',json_build_object('records',count(*),'leads',count(*) filter(where category in ('request','freelance') and ok),'jobs',count(*) filter(where category='job' and ok)) from (select category,analysis->>'decision'='support' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' ok from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control)) x`;
+      await db`insert into reports(created,period,data) select ${new Date().toISOString()},'snapshot',json_build_object('records',count(*),'leads',count(*) filter(where category in ('request','freelance') and ok),'jobs',count(*) filter(where category='job' and ok)) from (select category,fit->>'decision'='Candidate' and listed=1 and seen::timestamptz>now()-interval '7 days' and status<>'Archived' ok from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(select revision from radar_control) and fit->>'version'=${String(matchingVersion)}) x`;
     } else return json(null, 404);
     return json(true);
   }
@@ -478,7 +516,7 @@ export default {
     const url = new URL(req.url);
     try {
       if (url.pathname === "/health")
-        return json({ service: "ClientRadar V3" });
+        return json({ service: "ClientRadar V3", version: env.WORKER_VERSION?.id, release: env.WORKER_VERSION?.tag });
       if (url.pathname === "/ready") {
         if (
           !env.AUTH_URL ||
@@ -489,7 +527,7 @@ export default {
           return json({ ready: false }, 503);
         const [check] = await connect(
           env,
-        )`select singleton from radar_control where (select count(*) from users)=1 and exists(select from profiles where owner=1) and (select count(*) from radar_ops)>=0 and not exists(select from workspace.profiles)`;
+        )`select true as ready where (select count(*) from radar_score_due)>=0`;
         if (!check) throw Error();
         return json({ ready: true });
       }

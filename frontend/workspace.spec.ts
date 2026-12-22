@@ -246,3 +246,107 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
   }
   expect(errors).toEqual([]);
 });
+
+test("Master CV review, validated DOCX and bilingual workspace help", async ({
+  page,
+}) => {
+  const evidenceText = "Python service development";
+  let revisions: any[] = [];
+  let claims: any[] = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice(5);
+    const summary = {
+      tenant: true,
+      personal: { onboarded: true, name: "Fixture" },
+      email: "fixture@example.invalid",
+      metrics: { records: 0 },
+      system: {},
+      queue: [],
+      sources: [],
+      preferences: {},
+      features: { cv: true },
+    };
+    let json: any =
+      path === "summary"
+        ? summary
+        : path === "profile"
+          ? { work: [], versions: [], title: "Backend Engineer" }
+          : [];
+    if (path === "cv/revisions") {
+      if (request.method() === "POST") {
+        revisions = [
+          {
+            id: "r",
+            filename: "fixture.txt",
+            document: request.postDataJSON().text,
+          },
+        ];
+        json = { id: "r" };
+      } else json = revisions;
+    }
+    if (path === "cv/claims") {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toMatchObject({
+          revision: "r",
+          start: 1,
+          length: evidenceText.length,
+        });
+        claims = [
+          {
+            id: "c",
+            revision: "r",
+            evidence: evidenceText,
+            kind: "employment",
+          },
+        ];
+        json = { id: "c" };
+      } else json = claims;
+    }
+    await route.fulfill({ json });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("http://127.0.0.1:4173");
+  await page.locator('aside [data-nav="5"]').click();
+  await page
+    .getByLabel("Save a master revision", { exact: false })
+    .setInputFiles({
+      name: "fixture.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(evidenceText),
+    });
+  await page.getByRole("button", { name: "Confirm this claim" }).click();
+  await page.getByRole("checkbox", { name: evidenceText }).check();
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Download reviewed selection as DOCX" })
+    .click();
+  expect((await download).suggestedFilename()).toBe("resume.docx");
+  await expect(
+    page.getByText("DOCX downloaded. Text extraction verified."),
+  ).toBeVisible();
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const dir of ["ltr", "rtl"]) {
+      if ((await page.locator("html").getAttribute("dir")) !== dir)
+        await page.locator("#language").click();
+      await page.locator(".workspace-help").click();
+      await expect(page.locator("dialog[open]")).toBeVisible();
+      await page
+        .locator("dialog[open]").getByRole("textbox")
+        .fill(dir === "ltr" ? "profile" : "سيرة");
+      await page.locator("dialog[open] form button").click();
+      await expect(page.locator("dialog[open] [role=status]")).toBeVisible();
+      await page.screenshot({
+        path: `test-results/acceptance-help-${width}-${dir}.png`,
+        animations: "disabled",
+      });
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".workspace-help")).toBeFocused();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+  }
+});
