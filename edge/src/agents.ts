@@ -19,6 +19,7 @@ export async function aiTask<T>(
     insert into public.radar_ai_budget(day,reserved)
     select (now() at time zone 'UTC')::date,1
     where (select count(*) from radar_usage where started>now()-interval '24 hours')<${rules.aiLimit}
+      and (select neurons from public.radar_ai_meter)<8000
     on conflict(day) do update set reserved=radar_ai_budget.reserved+1
     where radar_ai_budget.reserved<12 returning day)
     insert into radar_usage(provider) select 'workers-ai' from budget on conflict do nothing returning id`;
@@ -44,7 +45,9 @@ export async function aiTask<T>(
     const parsed = schema.parse(
       typeof raw === "string" ? JSON.parse(raw) : raw,
     );
-    await db`update radar_usage set status='ok',tokens=${result.usage?.total_tokens ?? null},failure=null where id=${ticket.id}`;
+    const neurons = Number(result.usage?.neurons);
+    await db`update radar_usage set status='ok',tokens=${result.usage?.total_tokens ?? null},
+      neurons=${Number.isFinite(neurons) && neurons >= 0 ? neurons : null},failure=null where id=${ticket.id}`;
     await db`insert into public.radar_events(actor,action,kind,target) values(workspace.uid(),${task + ".ok"},'ai',${String(ticket.id)})`;
     return { ok: true, data: parsed } as const;
   } catch (error) {

@@ -119,7 +119,7 @@ export async function careerDocuments(
       select sha256(convert_to(${text},'UTF8')),${filename},${text}
       where (select count(*) from workspace.cv_revisions)<16
       on conflict(tenant,digest) do nothing returning id),
-      invalidate as (update workspace.radar_control set revision=revision+1 where exists(select 1 from added))
+      invalidate as (update radar_control set revision=revision+1 where exists(select 1 from added))
       select id from added`;
     if (row) return reply(row, 201);
     const [existing] =
@@ -137,7 +137,7 @@ export async function careerDocuments(
       and btrim(substr(document,${start}::int,${length}::int))<>''
       and (select count(*) from workspace.cv_claims)<200
       on conflict(tenant,revision,start_at,span_length,kind) do nothing returning id),
-      invalidate as (update workspace.radar_control set revision=revision+1 where exists(select 1 from added))
+      invalidate as (update radar_control set revision=revision+1 where exists(select 1 from added))
       select id from added`;
     if (row) return reply(row, 201);
     const [existing] =
@@ -149,7 +149,7 @@ export async function careerDocuments(
     if (!parsed.success) return fail(422, "claim");
     const [row] =
       await db`with removed as (delete from workspace.cv_claims where id=${parsed.data.id} returning id),
-      invalidate as (update workspace.radar_control set revision=revision+1 where exists(select 1 from removed))
+      invalidate as (update radar_control set revision=revision+1 where exists(select 1 from removed))
       select id from removed`;
     return row ? reply(true) : fail(404, "claim");
   }

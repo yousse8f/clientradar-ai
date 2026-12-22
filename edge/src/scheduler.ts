@@ -91,7 +91,7 @@ export async function schedule(db: DB, env: Env, cron: string) {
     const [owner] =
       await db`select * from radar_accounts where legacy and not disabled`;
     if (owner && policy(global, owner as Actor).remote)
-      await rescore(db, scoreBatch);
+      await rescore(scoped(db,owner.id,true), scoreBatch, false, undefined, true);
     return;
   }
   const [budget] = await db`select coalesce(sum(calls),0)::int+

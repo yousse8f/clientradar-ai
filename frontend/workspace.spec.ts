@@ -334,7 +334,8 @@ test("Master CV review, validated DOCX and bilingual workspace help", async ({
       await page.locator(".workspace-help").click();
       await expect(page.locator("dialog[open]")).toBeVisible();
       await page
-        .locator("dialog[open]").getByRole("textbox")
+        .locator("dialog[open]")
+        .getByRole("textbox")
         .fill(dir === "ltr" ? "profile" : "سيرة");
       await page.locator("dialog[open] form button").click();
       await expect(page.locator("dialog[open] [role=status]")).toBeVisible();
@@ -349,4 +350,153 @@ test("Master CV review, validated DOCX and bilingual workspace help", async ({
       ).toBeLessThanOrEqual(width);
     }
   }
+});
+
+test("Regional company directory, support and approved resume workflow", async ({
+  page,
+}) => {
+  const listing = {
+    id: 1,
+    name: "Fixture Labs",
+    title: "Backend role",
+    location: "Worldwide",
+    url: "https://example.invalid/job",
+    status: "New",
+    decision: "Candidate",
+    fit: {
+      score: 50,
+      eligibility: "pass",
+      kind: "employment",
+      confidence: "Documented",
+      points: {
+        core: 50,
+        experience: 0,
+        preferred: 0,
+        preferences: 0,
+        industry: 0,
+      },
+      have: ["Python"],
+      missing: [],
+      projects: [],
+      reasons: [],
+    },
+  };
+  const claim = {
+    id: "claim",
+    evidence: "Implemented Python test fixtures.",
+    kind: "project",
+  };
+  let version: any;
+  await page.route("**/api/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.slice(5);
+    let json: any = [];
+    if (path === "summary")
+      json = {
+        tenant: true,
+        personal: { onboarded: true, name: "Fixture" },
+        metrics: {},
+        system: {},
+        preferences: {},
+        queue: [],
+        sources: [],
+        features: { cv: true, startup: true, remote: true },
+      };
+    if (path === "discovery/companies")
+      json = {
+        companies: [
+          {
+            entity: "Q1",
+            name: "Fixture Labs",
+            region: "CA",
+            country: "Q16",
+            website: "https://example.invalid",
+            source: "https://example.invalid/source",
+            founded: 2020,
+            startup_evidence: false,
+            active_jobs: 1,
+          },
+        ],
+        coverage: [{ region: "CA", companies: 1, countries: 1 }],
+        latest: null,
+      };
+    if (
+      path === "list" &&
+      new URL(req.url()).searchParams.get("view") === "jobs"
+    )
+      json = [listing];
+    if (path === "cv/claims") json = [claim];
+    if (path === "resumes/1") {
+      if (req.method() === "POST") {
+        const body = req.postDataJSON();
+        if (body.action === "create") {
+          expect(body.claims).toEqual(["claim"]);
+          version = {
+            id: "version",
+            facts: [claim],
+            title: "Backend role",
+            assessment: {
+              known: true,
+              covered: ["Python"],
+              required: ["Python"],
+              missing: [],
+            },
+            created: "2026-12-22T12:00:00Z",
+            current: true,
+          };
+        } else version.approved = "2026-12-22T12:01:00Z";
+        json = { id: "version" };
+      } else
+        json = {
+          job: {
+            title: listing.title,
+            url: listing.url,
+            requirements: "Python required.",
+          },
+          versions: version ? [version] : [],
+        };
+    }
+    if (path === "support" && req.method() === "POST")
+      json = { id: "support-fixture" };
+    await route.fulfill({ json });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("http://127.0.0.1:4173");
+  await page.locator('aside [data-nav="11"]').click();
+  await expect(page.getByRole("link", { name: "Fixture Labs" })).toBeVisible();
+  await page.getByLabel("Region").selectOption("CA");
+  await expect(page.getByText("1 fresh listings in ClientRadar")).toBeVisible();
+  await page.screenshot({
+    path: "test-results/product-directory-ltr.png",
+    animations: "disabled",
+  });
+  await page.locator('aside [data-nav="3"]').click();
+  await page.getByText("Resume Studio", { exact: true }).click();
+  await page.getByRole("checkbox", { name: claim.evidence }).check();
+  await page
+    .getByRole("button", { name: "Create version from selected facts" })
+    .click();
+  await page.getByRole("button", { name: "Approve reviewed version" }).click();
+  await expect(
+    page.getByRole("button", { name: "Download DOCX" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "test-results/product-resume-ltr.png",
+    animations: "disabled",
+  });
+  await page.locator('aside [data-nav="15"]').click();
+  await page.getByLabel("Description").fill("Synthetic support request");
+  await page.getByRole("button", { name: "Submit request" }).click();
+  await expect(page.getByRole("status")).toHaveText(/support-fixture/);
+  await page.setViewportSize({ width: 360, height: 850 });
+  await page.locator("#language").click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await page.screenshot({
+    path: "test-results/product-support-rtl.png",
+    animations: "disabled",
+  });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
 });

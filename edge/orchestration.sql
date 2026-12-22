@@ -5,6 +5,14 @@ CREATE TABLE IF NOT EXISTS public.radar_ai_budget (
  reserved integer NOT NULL CHECK(reserved BETWEEN 1 AND 12)
 );
 GRANT SELECT,INSERT,UPDATE ON public.radar_ai_budget TO radar_v3;
+ALTER TABLE public.radar_usage ADD COLUMN IF NOT EXISTS neurons double precision;
+ALTER TABLE workspace.radar_usage ADD COLUMN IF NOT EXISTS neurons double precision;
+CREATE OR REPLACE VIEW public.radar_ai_meter AS
+ SELECT coalesce(sum(neurons),0)::float8 neurons
+ FROM (SELECT neurons,started FROM public.radar_usage UNION ALL
+       SELECT neurons,started FROM workspace.radar_usage) usage
+ WHERE started >= date_trunc('day',now() at time zone 'UTC') at time zone 'UTC';
+GRANT SELECT ON public.radar_ai_meter TO radar_v3;
 ALTER TABLE workspace.radar_control ADD COLUMN IF NOT EXISTS scored_revision integer;
 ALTER TABLE workspace.radar_control ADD COLUMN IF NOT EXISTS scored_catalog integer;
 ALTER TABLE workspace.radar_control ADD COLUMN IF NOT EXISTS score_attempt integer NOT NULL DEFAULT 0;

@@ -119,8 +119,13 @@ export async function api(
       return fail(403, "scope");
     if (route === "account" || route.startsWith("account/"))
       return account(req, db, env, actor, rules, route.slice(8) || "account");
-    if (route.startsWith("cv/"))
-      return rules.cv ? careerDocuments(req, db, route, env, rules) : fail(403, "feature");
+    if (route.startsWith("cv/")) {
+      if (!rules.cv) return fail(403, "feature");
+      const result = await careerDocuments(req, db, route, env, rules);
+      if (result.ok && req.method==="POST" && route!=="cv/suggest" && rules.remote && rules.discovery)
+        ctx.waitUntil(tenant ? scorePending(db) : rescore(db,32,false,undefined,true));
+      return result;
+    }
     if (route.startsWith("outreach/"))
       return rules.remote ? outreach(req, db, route.slice(9), env, rules) : fail(403, "feature");
     if (route === "discovery/companies")
@@ -422,7 +427,7 @@ select * from ranked order by case when ${view}='crm' then due end nulls last,po
 changed as(update radar_control set revision=revision+1 where exists(select from saved) returning revision)
 select revision from changed`;
       if (!actor || (rules.discovery && rules.remote)) {
-        ctx.waitUntil(tenant ? scorePending(db) : rescore(db, 32));
+        ctx.waitUntil(tenant ? scorePending(db) : rescore(db, 32,false,undefined,!!actor));
       }
     } else if (route === "tender-note") {
       if (
@@ -475,7 +480,7 @@ insert into followups(created,opportunity,due,closed) select ${now},id,${b.due |
         if (!(await queue(db, rules))) return fail(429, "quota");
         return json({ processed: await work(db) });
       }
-      return json({ processed: await rescore(db) });
+      return json({ processed: await rescore(db,32,false,undefined,!!actor) });
     } else if (route === "run") {
       if (tenant) {
         if (!(await queue(db, rules))) return fail(429, "quota");

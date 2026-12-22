@@ -66,10 +66,8 @@ const response = z.object({
         z.object({
           org: property,
           orgLabel: property,
-          country: property,
           site: property,
           start: property,
-          kind: property,
         }),
       )
       .max(60),
@@ -88,15 +86,12 @@ export async function discoverCompanies(
   const country = countries[cycle % countries.length];
   const kind =
     Math.floor(cycle / countries.length) % 2 === 0 ? "Q4830453" : "Q129238";
-  const query = `SELECT ?org ?orgLabel ?country ?site ?start ?kind WHERE {
-    BIND(wd:${country} AS ?country)
-    BIND(wd:${kind} AS ?kind)
+  const query = `SELECT ?org ?orgLabel ?site ?start WHERE {
     ?org wdt:P31 wd:${kind}; wdt:P17 wd:${country}; wdt:P856 ?site; wdt:P571 ?start .
     FILTER(?start >= "2016-01-01T00:00:00Z"^^xsd:dateTime)
-    FILTER NOT EXISTS { ?org wdt:P576 ?closed }
     SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-  } LIMIT 30 OFFSET ${(Math.floor(cycle / (countries.length * 2)) % 4) * 30}`;
-  const url = new URL("https://query.wikidata.org/sparql");
+  } LIMIT 10${Math.floor(cycle / (countries.length * 2)) % 4 ? " OFFSET " + (Math.floor(cycle / (countries.length * 2)) % 4) * 10 : ""}`;
+  const url = new URL("https://query-main.wikidata.org/sparql");
   url.search = new URLSearchParams({ query, format: "json" }).toString();
   const payload = response.parse(
     await sourceJson(
@@ -125,15 +120,8 @@ export async function discoverCompanies(
     }
   >();
   for (const row of payload.results.bindings) {
-    const entity = identifier(row.org.value),
-      country = identifier(row.country.value);
-    if (
-      !entity ||
-      !country ||
-      !regions[region].some((id) => id === country) ||
-      row.orgLabel.value === entity
-    )
-      continue;
+    const entity = identifier(row.org.value);
+    if (!entity || row.orgLabel.value === entity) continue;
     let website: URL;
     try {
       website = new URL(row.site.value);
@@ -157,8 +145,7 @@ export async function discoverCompanies(
       continue;
     const key = entity + ":" + country;
     const verified =
-      identifier(row.kind.value) === "Q129238" ||
-      found.get(key)?.startup_evidence === true;
+      kind === "Q129238" || found.get(key)?.startup_evidence === true;
     found.set(key, {
       entity,
       country,
@@ -178,6 +165,8 @@ export async function companyIntake(db: DB) {
   const region = Object.keys(regions)[
     day % Object.keys(regions).length
   ] as keyof typeof regions;
+  await db`update public.company_discovery_runs set state='failed',failure='lease_expired',updated=now()
+    where state='running' and lease<=now() and (attempt>=3 or slot<(now() at time zone 'UTC')::date)`;
   const [run] =
     await db`insert into public.company_discovery_runs(slot,region,state,lease)
     values((now() at time zone 'UTC')::date,${region},'running',now()+interval '3 minutes')

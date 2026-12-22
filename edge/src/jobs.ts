@@ -126,11 +126,11 @@ update sources set checked=${checked} where id in(select source from done)`;
     await db`update radar_queue set lease=now()+make_interval(secs=>${retryDelay(error,j.attempt)}),result=coalesce(result,'{}'::jsonb)||jsonb_build_object('error',${reason(error)}::text),state=case when attempt>=3 then 'failed' else 'queued' end where id=${j.id} and state='running' and attempt=${j.attempt}`;
   }
 }
-export async function rescore(db: DB, size = 6, tenant = false, lease?: string) {
+export async function rescore(db: DB, size = 6, tenant = false, lease?: string, readClaims = tenant) {
   const [p] =
     await db`select details,revision from profiles cross join radar_control where owner=1`;
   if (!p) return 0;
-  const claims = tenant ? await db`select c.id,c.kind,substr(d.document,c.start_at,c.span_length) evidence
+  const claims = readClaims ? await db`select c.id,c.kind,substr(d.document,c.start_at,c.span_length) evidence
     from workspace.cv_claims c join workspace.cv_revisions d on d.tenant=c.tenant and d.id=c.revision
     where d.id=(select id from workspace.cv_revisions order by created desc,id desc limit 1)
     order by c.start_at limit 200` : [];
