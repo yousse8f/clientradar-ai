@@ -28,18 +28,18 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
     await route.fulfill({ json });
   });
   await page.goto("http://127.0.0.1:4173");
-  const nav = page.locator("aside button");
-  await expect(nav).toHaveCount(11);
-  for (let i = 0; i < 11; i++) {
-    const name = await nav.nth(i).innerText();
-    await nav.nth(i).click();
+  const nav = (i: number) => page.locator('aside [data-nav="' + i + '"]');
+  await expect(page.locator("aside [data-nav]")).toHaveCount(15);
+  for (let i = 0; i < 15; i++) {
+    const name = await nav(i).innerText();
+    await nav(i).click();
     await expect(page.locator("article h1")).toHaveText(name);
   }
-  await nav.nth(2).click();
+  await nav(2).click();
   await expect(page.getByText(/Public procurement/)).toBeVisible();
   await page.locator("article select").first().selectOption("prospects");
   await expect(page.getByText("Research prospects only")).toBeVisible();
-  await nav.nth(5).click();
+  await nav(5).click();
   const input = page.locator("input[type=file]");
   await input.setInputFiles({
     name: "sample.docx",
@@ -65,7 +65,7 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
   await expect(page.getByLabel("Confirm skills").last()).toHaveValue("React");
   await page.getByText("Save and rescore").click();
   await expect.poll(() => profile.versions.length).toBe(2);
-  await nav.nth(6).click();
+  await nav(6).click();
   await page.getByText("Add project").click();
   await page.getByLabel("Project name").fill("Demo");
   await page.getByLabel("Description", { exact: true }).fill("Python");
@@ -73,18 +73,19 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
   await expect(page.getByLabel("Technologies used")).toHaveValue("Python");
   await page.getByText("Save and rescore").click();
   await expect.poll(() => profile.work.length).toBe(1);
+  await page.getByLabel("Edit project").click();
   await page.getByText("Remove project").click();
-  await page.getByText("Save and rescore").click();
+  await page.getByText("Delete project", { exact: true }).click();
   await expect.poll(() => profile.work.length).toBe(0);
-  await nav.nth(8).click();
+  await nav(8).click();
   const download = page.waitForEvent("download");
   await page.getByText("CSV").click();
   expect((await download).suggestedFilename()).toBe("radar-reports.csv");
   await page.setViewportSize({ width: 375, height: 720 });
-  await page.getByText("العربية").click();
+  await page.locator("#language").click();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await page.getByLabel("Menu").click();
-  await nav.nth(0).click();
+  await page.locator('.drawer [data-nav="0"]').click();
   await expect(page.locator("article h1")).toHaveText("نظرة عامة");
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -126,7 +127,7 @@ test("Access, onboarding, reduced motion and Arabic on mobile", async ({
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.goto("http://127.0.0.1:4173");
   await expect(page.locator(".google")).toBeVisible();
-  await expect(page.locator(".sweep")).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".atlas")).toHaveCSS("animation-name", "none");
   await page.screenshot({ path: "test-results/login.png" });
   await page.getByText("Create account", { exact: true }).click();
   await expect(page.getByText("Create your account")).toBeVisible();
@@ -145,7 +146,8 @@ test("Access, onboarding, reduced motion and Arabic on mobile", async ({
   await page.locator(".primary").click();
   await page.getByLabel("Full name").fill("Example");
   await page.getByText("Save profile").click();
-  await expect(page.locator("article h1")).toHaveText("Example · Overview");
+  await expect(page.locator("article h1")).toHaveText("Overview");
+  await page.locator("#account-menu").click();
   await page.getByLabel("Logout").click();
   await expect(page.getByText("Welcome back")).toBeVisible();
 });
@@ -168,4 +170,79 @@ test("OAuth failure shows only the correlation reference", async ({ page }) => {
   await page.reload();
   await expect(page.locator("form h1")).toHaveText("Link your account");
   await expect(page.locator("bdi")).toHaveText(ref);
+});
+
+test("Responsive shell in English and Arabic across six breakpoints", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const summary = {
+    email: "example@example.invalid",
+    personal: { onboarded: true, name: "Example" },
+    metrics: { records: 0, pending: 0 },
+    system: { calls: 0, slots: 0 },
+    queue: [],
+    sources: [],
+    preferences: {},
+    features: { discoveryLimit: 4, aiLimit: 3 },
+  };
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json =
+      path === "/api/summary"
+        ? summary
+        : path === "/api/profile"
+          ? { work: [], versions: [] }
+          : path === "/api/account"
+            ? { sessions: [], activity: [] }
+            : path === "/api/account/preferences"
+              ? Object.assign(
+                  summary.preferences,
+                  route.request().postDataJSON(),
+                )
+              : [];
+    return route.fulfill({ json });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await page.locator("article").waitFor();
+  const fit = async (k: string) =>
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+      k,
+    ).toBeLessThanOrEqual(1);
+  for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 810 });
+    for (const dir of ["ltr", "rtl"]) {
+      if ((await page.locator("html").getAttribute("dir")) !== dir)
+        await page.locator("#language").click();
+      await expect(page.locator("html")).toHaveAttribute("dir", dir);
+      const label = width + " " + dir;
+      await page.locator("#account-menu").click();
+      await fit(label + " dropdown");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Control+k");
+      await expect(page.locator("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      for (const i of [0, 1, 11, 2, 3, 4, 5, 6, 7, 12, 13, 14, 8, 9, 10]) {
+        if (width <= 900)
+          await page.getByLabel("Menu", { exact: true }).click();
+        await page
+          .locator(
+            (width <= 900 ? ".drawer" : "aside") + ' [data-nav="' + i + '"]',
+          )
+          .click();
+        await page.locator("article h1").waitFor();
+        await fit(label + " page " + i);
+      }
+      for (const btn of await page.locator(".accountLayout nav button").all()) {
+        await btn.click();
+        await fit(label + " settings");
+      }
+    }
+  }
+  expect(errors).toEqual([]);
 });

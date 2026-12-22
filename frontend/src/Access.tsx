@@ -1,3 +1,4 @@
+import { Brand } from "./Studio";
 import { useState, useEffect } from "react";
 import {
   Radar,
@@ -121,50 +122,59 @@ export function Access({ api, t, lang, expired, refresh }: any) {
   return (
     <main className="access">
       <div className="signal">
-        <div className="word">
-          <Radar size={30} /> ClientRadar AI
-        </div>
-        <svg className="orbit" viewBox="0 0 520 440" aria-hidden="true">
+        <Brand />
+        <svg className="atlas" viewBox="0 0 520 410" aria-hidden="true">
           <defs>
             <pattern
-              id="grid"
-              width="24"
-              height="24"
+              id="dots"
+              width="6"
+              height="6"
               patternUnits="userSpaceOnUse"
             >
-              <circle cx="2" cy="2" r="1" fill="#67b9ac" opacity=".35" />
+              <circle cx="3" cy="3" r="1.65" fill="#91caff" />
             </pattern>
-            <linearGradient id="sweep">
-              <stop stopColor="#5ff5cd" stopOpacity=".05" />
-              <stop offset="1" stopColor="#5ff5cd" stopOpacity=".42" />
-            </linearGradient>
+            <clipPath id="world">
+              <circle cx="260" cy="205" r="174" />
+            </clipPath>
           </defs>
-          <rect width="520" height="440" fill="url(#grid)" />
-          <g fill="none" stroke="#6cdac3" strokeOpacity=".28">
-            {[54, 105, 158, 206].map((r) => (
-              <circle key={r} cx="260" cy="220" r={r} />
+          <g stroke="#4978bc" strokeWidth=".8" fill="none">
+            <circle cx="260" cy="205" r="174" fill="#153b79" />
+            {[60, 122, 156].map((r) => (
+              <ellipse key={r} cx="260" cy="205" rx={r} ry="174" />
             ))}
-            <path d="M30 220H490M260 0V440M115 75L405 365M115 365L405 75" />
-          </g>
-          <g className="sweep">
-            <path
-              d="M260 220L260 14A206 206 0 0 1 448 136Z"
-              fill="url(#sweep)"
-            />
-            <path d="M260 220L448 136" stroke="#86ffda" strokeWidth="2" />
-          </g>
-          {[
-            [260, 220],
-            [354, 177],
-            [147, 111],
-            [212, 314],
-            [407, 279],
-          ].map(([x, y]) => (
-            <g key={x} fill="#82ffda">
-              <circle cx={x} cy={y} r="15" opacity=".16" />
-              <circle cx={x} cy={y} r="5" />
+            <g clipPath="url(#world)">
+              {[72, 125, 180, 235, 290, 345].map((y) => (
+                <path key={y} d={"M75 " + y + " q185 47 370 0"} />
+              ))}
             </g>
-          ))}
+            <ellipse
+              cx="260"
+              cy="205"
+              rx="253"
+              ry="66"
+              transform="rotate(-25 260 205)"
+              stroke="#6cd6ef"
+            />
+          </g>
+          <path
+            clipPath="url(#world)"
+            fill="url(#dots)"
+            d="M87 91L143 60 168 90 147 104 174 138 154 159 120 177 143 218 111 196 80 134Z M143 213L174 206 222 248 162 348 161 281 133 242Z M166 52L240 31 226 87 195 118Z M244 170L276 147 264 124 288 93 312 101 297 126 323 118 343 77 440 93 430 233 400 212 386 258 368 211 325 183 309 171 291 181 278 162 262 183Z M244 187L285 179 306 195 340 211 352 244 328 271 313 317 279 341 271 284 258 254 212 244 212 220Z"
+          />
+          <g stroke="#74f4dc" fill="none">
+            <path d="M113 157Q234 7 304 210Q388 91 403 175M304 210Q239 144 182 264" />
+            {[
+              [113, 157],
+              [304, 210],
+              [403, 175],
+              [182, 264],
+            ].map(([x, y]) => (
+              <g key={x}>
+                <circle cx={x} cy={y} r="12" />
+                <circle cx={x} cy={y} r="5" fill="#74f4dc" />
+              </g>
+            ))}
+          </g>
         </svg>
         <div>
           <h1>{t("Find work that fits.|اعثر على فرص تناسبك.")}</h1>
@@ -486,7 +496,7 @@ export function Onboard({ api, t, done }: any) {
     </article>
   );
 }
-export function Notebook({ api, t, refresh }: any) {
+export function Notebook({ api, t, refresh, kind, query }: any) {
   const [items, set] = useState<any[]>([]),
     [error, warn] = useState(false);
   useEffect(() => {
@@ -494,57 +504,109 @@ export function Notebook({ api, t, refresh }: any) {
       .then(set)
       .catch(() => warn(true));
   }, []);
+  const names: Record<string, string> = {
+    draft: "Email draft|مسودة بريد",
+    sent: "Sent email log|سجل بريد مرسل",
+    application: "Application|طلب",
+    reply: "Received reply log|سجل رد مستلم",
+    contact: "Contact|جهة اتصال",
+    saved: "Company|شركة",
+  };
+  const types =
+    kind === "draft" ? ["draft", "sent"] : kind ? [kind] : Object.keys(names);
+  const matches = items.filter(
+    (i) =>
+      types.includes(i.kind) &&
+      (!query ||
+        query === "application" ||
+        i.body.toLowerCase().includes(query.toLowerCase())),
+  );
+  const prompts: Record<string, string> = {
+    draft:
+      "Prepare a draft or record a sent message. Delivery is manual.|حضّر مسودة أو دوّن رسالة أرسلتها يدويًا.",
+    application:
+      "Track each application with the company, role and next step.|دوّن الشركة والمسمى والخطوة التالية لكل طلب.",
+    reply:
+      "Log a reply and the action it needs. Mailboxes are not synced.|دوّن ردًا والخطوة التالية. لا تتم مزامنة البريد.",
+  };
   return (
-    <details className="book">
+    <details className="book" open={!!kind || !!query}>
       <summary>
         {t(
-          "Saved companies, contacts, applications & drafts|الشركات المحفوظة وجهات الاتصال والطلبات والمسودات",
+          kind
+            ? prompts[kind]
+            : "Saved companies, contacts, applications & drafts|الشركات المحفوظة وجهات الاتصال والطلبات والمسودات",
         )}
       </summary>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = e.currentTarget,
-            body = Object.fromEntries(new FormData(form));
-          try {
-            const row = await api("items", body);
-            if (!row) throw Error();
-            set([{ ...body, ...row }, ...items]);
-            form.reset();
-            refresh();
-          } catch {
-            warn(true);
-          }
-        }}
-      >
-        <label>
-          {t("Record type|النوع")}
-          <select name="kind">
-            <option value="draft">{t("Email draft|مسودة بريد")}</option>
-            <option value="application">{t("Application|طلب")}</option>
-            <option value="saved">{t("Company|شركة")}</option>
-            <option value="sent">{t("Sent email log|سجل بريد مرسل")}</option>
-            <option value="reply">
-              {t("Received reply log|سجل رد مستلم")}
-            </option>
-            <option value="contact">{t("Contact|جهة اتصال")}</option>
-          </select>
-        </label>
-        <label>
-          {t("Private notes|ملاحظات خاصة")}
-          <textarea required name="body" maxLength={5000} />
-        </label>
-        <button className="primary">{t("Save|حفظ")}</button>
-      </form>
-      {error && (
-        <p role="alert">{t("Could not load or save.|تعذر التحميل أو الحفظ")}</p>
-      )}
-      {items.map((i) => (
-        <div key={i.id} className="line">
-          <mark>{i.kind}</mark>
-          <pre>{i.body}</pre>
+      <div className="records">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget,
+              body = Object.fromEntries(new FormData(form));
+            try {
+              const row = await api("items", body);
+              if (!row) throw Error();
+              set([{ ...body, ...row }, ...items]);
+              form.reset();
+              refresh();
+            } catch {
+              warn(true);
+            }
+          }}
+        >
+          <label>
+            {t("Record type|النوع")}
+            <select
+              name="kind"
+              defaultValue={
+                kind || (query === "application" && "application") || "draft"
+              }
+            >
+              {types.map((key) => (
+                <option value={key} key={key}>
+                  {t(names[key])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Private notes|ملاحظات خاصة")}
+            <textarea required name="body" maxLength={5000} />
+          </label>
+          <button className="primary">{t("Save|حفظ")}</button>
+        </form>
+        <div>
+          <h2>
+            {t("Recent records|السجلات الأخيرة")} · {matches.length}
+          </h2>
+          {!error && !matches.length && (
+            <p>
+              {t(
+                "Your saved entries will appear here.|ستظهر سجلاتك المحفوظة هنا.",
+              )}
+            </p>
+          )}
+          {error && (
+            <p role="alert">
+              {t("Could not load or save.|تعذر التحميل أو الحفظ")}
+            </p>
+          )}
+          {matches.map((i) => (
+            <div key={i.id} className="line">
+              <mark>{t(names[i.kind])}</mark>
+              {i.created && (
+                <small>
+                  {new Date(i.created).toLocaleDateString(
+                    document.documentElement.lang,
+                  )}
+                </small>
+              )}
+              <pre>{i.body}</pre>
+            </div>
+          ))}
         </div>
-      ))}
+      </div>
     </details>
   );
 }

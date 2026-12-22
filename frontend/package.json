@@ -10,6 +10,8 @@
     "browser:edge": "playwright test -c playwright.edge.ts"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "5.3.2",
+    "@fontsource/ibm-plex-sans-arabic": "5.3.1",
     "fflate": "^0.8.4",
     "lucide-react": "latest",
     "pdfjs-dist": "^6.5.438",
