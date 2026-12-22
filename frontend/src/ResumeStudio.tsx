@@ -79,6 +79,33 @@ export function ResumeStudio({ opportunity, api, ar, t }: Props) {
             "Choose confirmed facts in the order you want them to appear. Each edit creates a new version.|اختر المعلومات المؤكدة بالترتيب المطلوب. ينشئ كل تعديل نسخة جديدة.",
           )}
         </p>
+        <button
+          type="button"
+          onClick={() => {
+            if (
+              !window.confirm(
+                t(
+                  "Share selected workspace excerpts with Workers AI to rank resume facts?|مشاركة مقتطفات مختارة مع Workers AI لترتيب معلومات السيرة؟",
+                ),
+              )
+            )
+              return;
+            void run(async () => {
+              const result = await api(path, {
+                action: "suggest",
+                consent: true,
+              });
+              choose(result.claims);
+              message(
+                t(
+                  "Review the suggested selection before creating a version.|راجع الاختيارات المقترحة قبل إنشاء نسخة.",
+                ),
+              );
+            });
+          }}
+        >
+          {t("Suggest relevant confirmed facts|اقتراح معلومات مؤكدة ذات صلة")}
+        </button>
         {claims.map((claim) => (
           <label key={claim.id} dir="auto">
             <input

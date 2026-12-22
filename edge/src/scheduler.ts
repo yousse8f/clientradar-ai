@@ -1,6 +1,7 @@
 import type { DB, Env } from "./index.ts";
 import { retryDelay } from "./network.ts";
 import { companyIntake } from "./company-discovery.ts";
+import { publicHiringIntake } from "./public-hiring.ts";
 import { settings, scoped, policy, type Actor } from "./platform.ts";
 import { enqueue, discover, rescore, qualify } from "./jobs.ts";
 export async function queue(db: DB, rules: any) {
@@ -34,7 +35,8 @@ export async function scorePending(db: DB) {
     await db`update radar_control set score_lease=${lease},score_attempt=score_attempt+1,
     heartbeat=now(),score_after=now()+interval '5 minutes'
     where score_attempt<3 and (score_after is null or score_after<=now())
-    returning revision,(select coalesce(max(id),0) from public.opportunities) catalog,score_attempt`;
+    returning revision,(select coalesce(max(id),0) from public.opportunities) catalog,
+    (select coalesce(max(id),0) from public.evidence) evidence_version,score_attempt`;
   if (!job) return 0;
   try {
     const processed = await rescore(db, scoreBatch, true, lease);
@@ -42,6 +44,7 @@ export async function scorePending(db: DB) {
     await db`update radar_control set
       scored_revision=case when ${done} then ${job.revision} else scored_revision end,
       scored_catalog=case when ${done} then ${job.catalog} else scored_catalog end,
+      scored_evidence=case when ${done} then ${job.evidence_version} else scored_evidence end,
       score_lease=null,score_attempt=0,score_after=null
       where score_lease=${lease} and revision=${job.revision}`;
     return processed;
@@ -62,9 +65,12 @@ export async function schedule(db: DB, env: Env, cron: string) {
   if (intake) {
     await db`with expired as(delete from radar_sessions where expires<now()) delete from radar_flows where expires<now()`;
     if (global.discovery && global.scheduled) {
-      await enqueue(db, false, global);
+      await enqueue(db, false, {...global,discoveryLimit:Math.min(12,global.discoveryLimit*3)});
       await discover(db, global);
-      if (global.startup) await companyIntake(db);
+      if (global.startup) {
+        if(new Date().getUTCHours()%2===0) await publicHiringIntake(db);
+        else await companyIntake(db);
+      }
     }
     return;
   }

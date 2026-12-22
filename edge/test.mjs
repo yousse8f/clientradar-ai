@@ -55,7 +55,7 @@ const project = {
   ],
 };
 assert.deepEqual(recruitmentChannel("Questions? Email recruiting@example.org.", "example.org"), {
-  address:"recruiting@example.org",role:"Recruiting",
+  address:"recruiting@example.org",role:"Recruiting",evidence:"Questions? Email recruiting@example.org.",
 });
 assert.equal(recruitmentChannel("Do not email careers@example.org", "example.org"), null);
 assert.equal(recruitmentChannel("Email talent@other.org", "example.org"), null);
@@ -247,6 +247,7 @@ try {
   await client.query("reset role");
   await client.query("create table public.radar_ai_budget(day date primary key,reserved integer not null check(reserved between 1 and 12)); grant select,insert,update on public.radar_ai_budget to radar_v3");
   await client.query("create table public.job_channels(opportunity int primary key references opportunities(id),address text not null,role text not null,source text not null,checked timestamptz not null default now()); grant select,insert,update on public.job_channels to radar_v3");
+  await client.query(readFileSync(new URL("intelligence.sql",import.meta.url),"utf8"));
   await client.query("set role radar_v3");
   await run("details", profile);
   assert.deepEqual(await run("profile"), profile);
@@ -292,13 +293,13 @@ try {
             ],
           }
         : url.endsWith("/1")
-          ? { id: 1, content: "Python required. Remote worldwide." }
+          ? { id: 1, content: "Python required. Remote worldwide. Questions? Email recruiting@example.org." }
           : {
               jobs: [
                 {
                   id: 1,
                   title: "Backend Engineer",
-                  absolute_url: "https://example.invalid/1",
+                  absolute_url: "https://boards.greenhouse.io/test/jobs/1",
                   location: { name: "Remote worldwide" },
                 },
               ],
@@ -310,6 +311,8 @@ try {
   globalThis.fetch = original;
   assert.equal((await run("summary")).queue[0].state, "complete");
   assert.equal((await run("summary")).queue[0].result.added, 1);
+  assert.equal((await db`select address from job_channels`)[0].address,"recruiting@example.org");
+  assert.equal((await db`select count(*)::int n from source_health where successes=1`)[0].n,2);
   await run("tender-note", {
     id: "123-2026",
     note: "Review",

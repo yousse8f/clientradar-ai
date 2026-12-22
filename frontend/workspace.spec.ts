@@ -404,12 +404,16 @@ test("Regional company directory, support and approved resume workflow", async (
       json = {
         tenant: true,
         personal: { onboarded: true, name: "Fixture" },
-        metrics: {},
+        metrics: {jobs:2,review:3},
         system: {},
         preferences: {},
         queue: [],
         sources: [],
         features: { cv: true, startup: true, remote: true },
+        intelligence: {
+          observed:"2026-12-22T09:00:00Z",registry_recent:4,verified_employers:6,active:12,
+          published_contacts:2,verified_mailboxes:0,resumes:3,outreach_drafts:1,reported_sent:0,ai_success:1,reserved:1,
+        },
       };
     if (path === "discovery/companies")
       json = {
@@ -484,6 +488,9 @@ test("Regional company directory, support and approved resume workflow", async (
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("http://127.0.0.1:4173");
+  await expect(page.getByRole("heading",{name:"Discovery and workspace metrics"})).toBeVisible();
+  await expect(page.getByText("Provider-confirmed sends",{exact:true})).toBeVisible();
+  await page.screenshot({path:"test-results/intelligence-overview-ltr.png",animations:"disabled"});
   await page.locator('aside [data-nav="11"]').click();
   await expect(page.getByRole("link", { name: "Fixture Labs" })).toBeVisible();
   await page.getByLabel("Region").selectOption("CA");
@@ -534,4 +541,9 @@ test("Regional company directory, support and approved resume workflow", async (
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
+  await page.emulateMedia({reducedMotion:"reduce",colorScheme:"dark"});
+  await page.getByRole("button",{name:"Menu",exact:true}).click();
+  await page.locator('.drawer [data-nav="0"]').click();
+  await expect(page.getByRole("heading",{name:"مؤشرات الاكتشاف ومساحة العمل"})).toBeVisible();
+  await page.screenshot({path:"test-results/intelligence-overview-rtl.png",animations:"disabled"});
 });

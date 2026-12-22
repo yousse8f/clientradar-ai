@@ -82,7 +82,7 @@ export function skills(text: string) {
 }
 export function target(title: string) {
   return (
-    /\b(full[ -]?stack|back[ -]?end|mobile|android|ios|devops|cloud infrastructure|platform engineer|site reliability|api|automation|saas|ai integration|applied ai|integrations?|software engineer|software developer)\b/i.test(
+    /\b(full[ -]?stack|back[ -]?end|front[ -]?end|react (?:engineer|developer)|mobile|android|ios|devops|cloud infrastructure|platform engineer|site reliability|api|automation|saas|ai integration|applied ai|integrations?|software engineer|software developer)\b/i.test(
       title,
     ) &&
     !/\b(kernel|firmware|embedded|hardware|sales|recruiter|account executive|marketing|support|manager|director|intern|qa|test engineer|solutions consultant)\b/i.test(
@@ -90,7 +90,8 @@ export function target(title: string) {
     )
   );
 }
-export const matchingVersion = 3;
+import { workbookGates } from "./eligibility.ts";
+export const matchingVersion = 4;
 type Eligibility = "pass" | "fail" | "unknown";
 type Work = {
   name?: string;
@@ -208,6 +209,7 @@ export function match(
     ...verifiedClaims,
   ];
   const demonstrated = new Set(confirmed ? work.flatMap(proven) : []);
+  const gates = workbookGates(location,body,profile.claims || []);
   const years = [
     ...body.matchAll(
       /\b(\d{1,2})\+?\s+years?\s+(?:of\s+)?(?:relevant\s+)?experience\b/gi,
@@ -217,7 +219,7 @@ export function match(
   for (const clause of body
     .split(/[\n;!?]|\.\s+/)
     .map((value) => value.trim())) {
-    if (!clause) continue;
+    if (!clause || gates.recognized.has(clause)) continue;
     const wants = /\b(preferred|optional|bonus|nice to have)\b/i.test(clause);
     const needs =
       /\b(must|required|mandatory|essential|minimum|at least|proficien\w*|experience (?:with|in)|strong knowledge|expertise|qualifications?)\b/i.test(
@@ -239,7 +241,7 @@ export function match(
       );
     remainder = remainder
       .replace(
-        /\b(\d{1,2}\+?\s+years?\s+(?:of\s+)?(?:relevant\s+)?experience|must|know|be|have|required|mandatory|essential|minimum|at least|with|in|and|a|the|experience|proficiency|strong knowledge|expertise|is|are)\b/gi,
+        /\b(\d{1,2}\+?\s+years?\s+(?:of\s+)?(?:relevant\s+)?experience|must|know|be|have|required|mandatory|essential|minimum|at least|with|in|of|using|and|a|the|experience|proficiency|strong knowledge|expertise|is|are)\b/gi,
         "",
       )
       .replace(/[\s,.:+]/g, "");
@@ -258,21 +260,21 @@ export function match(
   if (!required.size) check("unknown", "Requirements unknown");
   if (missing.length) check("unknown", "Missing evidence");
   if (
-    !/\b(worldwide|globally remote|anywhere in the world|remote anywhere)\b/i.test(
+    (!gates.limitedLocation && !/\b(worldwide|globally remote|anywhere in the world|remote anywhere)\b/i.test(
       location,
-    ) ||
+    )) ||
     /\b(only|exclusively|citizens?\w*|residen\w*|visa|sponsor\w*|eligible|eligibility|authorization|right to work|based in|hybrid|on.site|timezone|time zone)\b/i.test(
-      location + " " + body,
+      location + " " + gates.residual,
     ) ||
-    /\b(US|USA|UK|EU|EMEA|APAC|Canada|Australia|New Zealand|United States|United Kingdom)\b/i.test(
+    (!gates.limitedLocation && /\b(US|USA|UK|EU|EMEA|APAC|Canada|Australia|New Zealand|United States|United Kingdom)\b/i.test(
       location,
-    )
+    )) || (gates.workCountries.size>0 && !gates.workPass)
   )
     check("unknown", "Check eligibility");
   if (
     /\b(fluen\w*|native speaker|language proficiency|language skills|bilingual)\b/i.test(
-      body,
-    )
+      gates.residual,
+    ) || (gates.requiredLanguage.size>0 && !gates.languagePass)
   )
     check("unknown", "Check language requirements");
   if (years && relevantMonths < years * 12)

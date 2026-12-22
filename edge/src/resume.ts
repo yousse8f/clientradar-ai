@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { DB } from "./index.ts";
+import type { DB, Env } from "./index.ts";
+import { aiTask } from "./agents.ts";
 import { skills } from "./match.ts";
 import { fail, reply } from "./platform.ts";
 
@@ -9,6 +10,7 @@ const requestBody = z.discriminatedUnion("action", [
     claims: z.array(z.uuid()).min(1).max(40),
   }),
   z.strictObject({ action: z.literal("approve"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("suggest"), consent: z.literal(true) }),
 ]);
 const analyze = (body: string, facts: { evidence: string }[]) => {
   const required = skills(
@@ -31,7 +33,13 @@ const analyze = (body: string, facts: { evidence: string }[]) => {
   };
 };
 
-export async function resumeStudio(req: Request, db: DB, path: string) {
+export async function resumeStudio(
+  req: Request,
+  db: DB,
+  path: string,
+  env: Env,
+  rules: { aiLimit: number },
+) {
   if (!/^\d{1,9}$/.test(path)) return fail(404, "opportunity");
   const opportunity = Number(path);
   const [job] =
@@ -56,6 +64,49 @@ export async function resumeStudio(req: Request, db: DB, path: string) {
   const parsed = requestBody.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail(422, "resume");
   const action = parsed.data;
+  if (action.action === "suggest") {
+    const confirmed =
+      await db`select c.id,c.kind,left(substr(d.document,c.start_at,c.span_length),240) evidence
+      from workspace.cv_claims c join workspace.cv_revisions d on d.tenant=c.tenant and d.id=c.revision
+      where c.kind in ('skill','employment','freelance','project','responsibility','achievement','education','certification','language')
+      and (d.id=(select id from workspace.cv_revisions order by created desc,id desc limit 1))
+      order by c.start_at limit 30`;
+    if (!confirmed.length || !job.requirements)
+      return fail(422, "missing_evidence");
+    const suggestions = await aiTask(
+      db,
+      env,
+      rules,
+      "resume_selection",
+      "Choose the indices of exact confirmed evidence for this job, in resume order. Include relevant employment history, dates as supplied, and project evidence. Omit irrelevant facts. Do not write, edit or invent facts.",
+      {
+        job: job.title,
+        requirements: job.requirements.slice(0, 3000),
+        facts: confirmed.map((fact, index) => ({
+          index,
+          kind: fact.kind,
+          evidence: fact.evidence.replace(/\S+@\S+/g, "[redacted]"),
+        })),
+      },
+      z.strictObject({
+        indices: z
+          .array(
+            z
+              .int()
+              .min(0)
+              .max(confirmed.length - 1),
+          )
+          .max(18),
+      }),
+    );
+    return suggestions.ok
+      ? reply({
+          claims: [...new Set(suggestions.data.indices)].map(
+            (index) => confirmed[index].id,
+          ),
+        })
+      : fail(suggestions.reason === "quota" ? 429 : 503, suggestions.reason);
+  }
   if (action.action === "approve") {
     const [approved] =
       await db`update workspace.resume_versions r set approved=coalesce(approved,now())

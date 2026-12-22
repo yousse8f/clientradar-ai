@@ -7,6 +7,18 @@ type Company = {
   source: string;
   observed: string;
   founded: number;
+  verified?: boolean;
+  description?: string;
+  industry?: string;
+  contacts?:
+    | {
+        address: string;
+        role: string;
+        source: string;
+        status: string;
+        checked: string;
+      }[]
+    | null;
   startup_evidence: boolean;
   active_jobs: number;
 };
@@ -127,11 +139,29 @@ export function CompanyDirectory({
                 </h3>
                 <p>
                   {t(regions[company.region] || company.region)} ·{" "}
-                  {company.founded} ·{" "}
+                  {company.founded ? company.founded + " · " : ""}
                   {company.startup_evidence
                     ? t("Listed as startup by source|يصنفها المصدر كشركة ناشئة")
                     : t("Company|شركة")}
                 </p>
+                {company.verified && (
+                  <p>
+                    {t(
+                      "Official careers source checked|تمت مراجعة مصدر التوظيف الرسمي",
+                    )}
+                  </p>
+                )}
+                {company.description && <p dir="auto">{company.description}</p>}
+                {company.industry && <p dir="auto">{company.industry}</p>}
+                {company.contacts?.map((contact) => (
+                  <p key={contact.address}>
+                    {t("Published recruitment address|عنوان توظيف منشور")} ·{" "}
+                    <bdi>{contact.address}</bdi>{" "}
+                    <a href={contact.source} target="_blank" rel="noreferrer">
+                      {t("Evidence|الدليل")}
+                    </a>
+                  </p>
+                ))}
                 <p>
                   {company.active_jobs
                     ? company.active_jobs +

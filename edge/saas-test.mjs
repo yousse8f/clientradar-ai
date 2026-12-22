@@ -22,6 +22,9 @@ export async function acceptance(client, env) {
   const orchestration = readFileSync(new URL("orchestration.sql", import.meta.url), "utf8");
   await client.query(orchestration);
   await client.query(orchestration);
+  const intelligence = readFileSync(new URL("intelligence.sql", import.meta.url), "utf8");
+  await client.query(intelligence);
+  await client.query(intelligence);
   await client.query("set role radar_v3");
   function db(parts, ...args) {
     const query = {
@@ -211,6 +214,7 @@ export async function acceptance(client, env) {
   assert.deepEqual(await run(b, "cv/claims"), []);
   await run(b, "cv/claims", claim, 422);
   await run(b, "cv/revoke", { id: confirmed.id }, 404);
+  await run(a, "outreach/gmail-draft", {opportunity:1,revision:1,resume:"00000000-0000-4000-8000-000000000001",recipient:"recruiting@example.org",approved:true},403);
   await run(b, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" }, 409);
   await local(a)`insert into radar_fit(opportunity,revision,fit) select 1,revision,'{"eligibility":"pass","version":2}'::jsonb from radar_control on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit`;
   const draft = await run(a, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" });

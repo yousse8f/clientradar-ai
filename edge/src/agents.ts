@@ -60,7 +60,15 @@ const chat = z.strictObject({
   question: z.string().trim().min(1).max(500),
   language: z.enum(["ar", "en"]),
   consent: z.literal(true),
-  topic: z.enum(["profile", "opportunities", "history", "help"]),
+  topic: z.enum([
+    "profile",
+    "opportunities",
+    "companies",
+    "portfolio",
+    "outreach",
+    "history",
+    "help",
+  ]),
   history: z
     .array(
       z.strictObject({
@@ -90,27 +98,65 @@ export async function workspaceChat(
   if (!parsed.success) return fail(422, "question");
   const { topic, question, language, history } = parsed.data;
   let context: unknown;
+  let records: { page: number; label: string; query: string }[] = [];
   if (topic === "profile" && rules.cv && rules.portfolio) {
     const [profile] =
       await db`select details->>'title' title,details->>'years' years,
       jsonb_array_length(coalesce(details::jsonb->'work','[]')) as "projectRecords"
       from profiles where owner=1`;
     const claims =
-      await db`select kind,count(*)::int confirmed from workspace.cv_claims group by kind`;
+      await db`select c.kind,left(substr(d.document,c.start_at,c.span_length),180) evidence
+        from workspace.cv_claims c join workspace.cv_revisions d on d.tenant=c.tenant and d.id=c.revision
+        where c.kind in ('skill','project','employment','responsibility','achievement','education','certification','language')
+        and d.id=(select id from workspace.cv_revisions order by created desc,id desc limit 1)
+        and substr(d.document,c.start_at,c.span_length)!~'[@]|https?://'
+        order by c.confirmed desc limit 10`;
     context = { profile, claims };
+    records = [{ page: 5, label: "CV & assessment", query: "" }];
   } else if (topic === "opportunities" && rules.remote) {
-    context =
+    const found =
       await db`select o.title,left(o.location,100) location,f.fit from opportunities o
       join radar_fit f on f.opportunity=o.id cross join radar_control c
       where c.revision=f.revision and o.listed=1 and o.seen::timestamptz>now()-interval '7 days'
       and f.fit->>'decision' in ('Candidate','Review')
       order by (f.fit->>'decision'='Candidate') desc,(f.fit->>'score')::int desc limit 3`;
+    context = found;
+    records = found.map((row) => ({
+      page: 3,
+      label: row.title,
+      query: row.title,
+    }));
+  } else if (topic === "companies" && rules.discovery) {
+    const tokens =
+      question.match(/[\p{L}\p{N}][\p{L}\p{N}.-]{2,}/gu)?.slice(0, 12) || [];
+    const found =
+      await db`select c.name,c.website,v.careers,v.region,v.checked from companies c join public.verified_employers v on v.company=c.id
+      where exists(select 1 from jsonb_array_elements_text(${JSON.stringify(tokens)}::jsonb) term where c.name ilike '%'||term||'%')
+      order by length(c.name) desc limit 3`;
+    context = found;
+    records = found.map((row) => ({
+      page: 4,
+      label: row.name,
+      query: row.name,
+    }));
+  } else if (topic === "portfolio" && rules.portfolio) {
+    context =
+      await db`select left(p->>'title',120) title,left(p->>'responsibilities',280) responsibilities
+      from profiles cross join lateral jsonb_array_elements(coalesce(details::jsonb->'work','[]')) p where owner=1
+      and details->>'evidenceConfirmed'='true' and (p->>'responsibilities')!~'[@]|https?://' limit 4`;
+    records = [{ page: 6, label: "Portfolio", query: "" }];
+  } else if (topic === "outreach" && rules.remote) {
+    context =
+      await db`select o.title,d.revision,d.opened is not null as opened,d.self_reported_sent is not null as self_reported_sent
+      from workspace.outreach_drafts d join opportunities o on o.id=d.opportunity order by d.updated desc limit 4`;
+    records = [{ page: 12, label: "Outreach", query: "" }];
   } else if (topic === "history") {
     context = await db`select action.kind,count(*)::int count from (
       select kind from workspace.items where kind in ('application','reply','sent')
       union all select 'opened' from workspace.outreach_drafts where opened is not null
       union all select 'self_reported_sent' from workspace.outreach_drafts where self_reported_sent is not null
     ) action group by action.kind`;
+    records = [{ page: 13, label: "Applications", query: "" }];
   } else {
     context = [
       "CV & assessment",
@@ -131,6 +177,6 @@ export async function workspaceChat(
     answer,
   );
   return result.ok
-    ? reply(result.data)
+    ? reply({ ...result.data, records })
     : fail(result.reason === "quota" ? 429 : 503, result.reason);
 }

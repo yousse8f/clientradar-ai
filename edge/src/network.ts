@@ -29,8 +29,10 @@ export function reason(error: unknown) {
 
 export class SourceError extends Error {
   readonly waitSeconds: number;
+  readonly status: number;
   constructor(response: Response) {
     super("HTTP " + response.status);
+    this.status = response.status;
     const header = response.headers.get("Retry-After");
     const seconds =
       header && /^\d+$/.test(header)

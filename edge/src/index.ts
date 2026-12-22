@@ -3,6 +3,8 @@ import { account, track, preferencesFor } from "./account.ts";
 import { careerDocuments } from "./documents.ts";
 import { outreach } from "./outreach.ts";
 import { companyDirectory } from "./company-discovery.ts";
+import { sourceKinds } from "./ats.ts";
+import { saveGmailDraft } from "./gmail-drafts.ts";
 import { workspaceChat } from "./agents.ts";
 import { resumeStudio } from "./resume.ts";
 import { admin } from "./admin.ts";
@@ -34,6 +36,7 @@ export type Env = {
   GOOGLE_CLIENT_SECRET?: string;
   GMAIL_CLIENT_ID?: string;
   GMAIL_CLIENT_SECRET?: string;
+  GMAIL_COMPOSE_APPROVED?: string;
   MAIL_KEY?: string;
   API_LIMIT?: RateLimit;
   MODEL?: string;
@@ -126,6 +129,8 @@ export async function api(
         ctx.waitUntil(tenant ? scorePending(db) : rescore(db,32,false,undefined,true));
       return result;
     }
+    if (route==="outreach/gmail-draft")
+      return saveGmailDraft(req,db,env,actor,rules);
     if (route.startsWith("outreach/"))
       return rules.remote ? outreach(req, db, route.slice(9), env, rules) : fail(403, "feature");
     if (route === "discovery/companies")
@@ -144,7 +149,7 @@ export async function api(
       return created ? json(created,201) : fail(429,"quota");
     }
     if (route.startsWith("resumes/"))
-      return rules.cv && rules.remote ? resumeStudio(req, db, route.slice(8)) : fail(403, "feature");
+      return rules.cv && rules.remote ? resumeStudio(req, db, route.slice(8),env,rules) : fail(403, "feature");
     const feature: Record<string, string> = {
       reports: "reports",
       report: "reports",
@@ -233,7 +238,24 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
       const queue =
         await db`select q.*,coalesce(s.board,${tenant ? "Profile matching" : "EU Â· TED"}::text) board from radar_queue q left join sources s on s.id=q.source order by q.id desc limit 20`;
       const sources =
-        await db`select board,checked from sources where enabled=1 and kind='greenhouse' order by checked nulls first limit 30`;
+        await db`select s.board,s.kind,s.checked,h.next_at,h.last_failure,h.consecutive_failures,h.successes,h.failures
+          from sources s left join public.source_health h on h.key='board:'||s.id::text
+          where s.enabled=1 and s.kind=any(${[...sourceKinds]}::text[]) order by s.checked nulls first limit 100`;
+      const [intelligence] = actor ? await db`select now() observed,
+        (select count(distinct entity)::int from public.company_discovery where first_seen>now()-interval '7 days') registry_recent,
+        (select count(*)::int from public.verified_employers where checked>now()-interval '30 days') verified_employers,
+        (select count(*)::int from opportunities where listed=1 and seen::timestamptz>now()-interval '7 days') active,
+        (select count(distinct lower(address))::int from (
+          select address from public.company_channels where checked>now()-interval '30 days'
+          union all select address from public.job_channels where checked>now()-interval '7 days'
+        ) contacts) published_contacts,
+        (select count(*)::int from public.company_channels where status='mailbox_verified' and checked>now()-interval '30 days') verified_mailboxes,
+        (select count(*)::int from workspace.resume_versions) resumes,
+        (select count(*)::int from workspace.outreach_drafts) outreach_drafts,
+        (select count(*)::int from workspace.outreach_drafts where self_reported_sent is not null) reported_sent,
+        (select count(*)::int from radar_usage where status='ok' and started>now()-interval '24 hours') ai_success,
+        (select reserved from public.radar_ai_budget where day=(now() at time zone 'UTC')::date) reserved,
+        (select updated from public.source_health order by updated desc limit 1) discovery_updated` : [];
       const [personal] = actor
         ? await db`select details->>'fullName' as name,details->>'title' title,details->>'onboarded' as onboarded,jsonb_array_length(coalesce(details::jsonb->'versions','[]')) cvs,jsonb_array_length(coalesce(details::jsonb->'work','[]')) projects,
  (select count(*)::int from public.radar_events where actor=${actor.id} and kind='security' and created>now()-interval '24 hours') security_count,
@@ -262,6 +284,7 @@ from opportunities o left join radar_fit f on f.opportunity=o.id and revision=(s
             }
           : undefined,
         metrics,
+        intelligence,
         system,
         queue,
         sources,
@@ -326,7 +349,10 @@ order by c.name,c.id limit 13 offset ${offset}`,
       const prefs = actor ? (await preferencesFor(db)).preferences : {};
       return json(
         await db`with items as (select o.id,o.company,c.name,o.title,o.location,o.url,o.status,o.category,o.seen,o.listed,f.fit,f.analysis,
-(select jsonb_build_object('address',address,'role',role,'source',source,'checked',checked) from public.job_channels where opportunity=o.id and checked>now()-interval '7 days') contact,
+coalesce(
+ (select jsonb_build_object('address',address,'role',role,'source',source,'checked',checked,'status',status,'evidence',evidence) from public.job_channels where opportunity=o.id and checked>now()-interval '7 days'),
+ (select jsonb_build_object('address',address,'role',role,'source',source,'checked',checked,'status',status,'evidence',evidence,'name',contact_name) from public.company_channels where company=o.company and checked>now()-interval '30 days' order by checked desc,address limit 1)
+) contact,
 (select count(*) from unnest(string_to_array(${[prefs.countries, prefs.industries, prefs.specialization].filter(Boolean).join(",")},',')) as term where trim(term)<>'' and strpos(lower(concat_ws(' ',o.location,o.title,c.facts->>'country',c.facts->>'industry')),lower(trim(term)))>0) as preference_matches,
 case when o.listed=0 or o.seen::timestamptz<now()-interval '7 days' or o.seen is null then 'Historical' else coalesce(f.fit->>'decision','Pending') end decision,
 (select note from activities where opportunity=o.id order by id desc limit 1) note,

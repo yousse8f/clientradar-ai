@@ -1,7 +1,8 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 import type { DB } from "./index.ts";
 import { fail, reply } from "./platform.ts";
-import { reason, retryDelay, sourceJson } from "./network.ts";
+import { reason, sourceJson } from "./network.ts";
+import { sourceDelay } from "./source-health.ts";
 
 export const regions = {
   US: ["Q30"],
@@ -187,12 +188,12 @@ export async function companyIntake(db: DB) {
       select x.* from fence cross join jsonb_to_recordset(${JSON.stringify(found)}::jsonb)
         as x(entity text,country text,region text,name text,website text,source text,founded integer,startup_evidence boolean)
       on conflict(entity,country) do update set name=excluded.name,website=excluded.website,
-        startup_evidence=excluded.startup_evidence,founded=excluded.founded,observed=now() returning entity)
+        startup_evidence=company_discovery.startup_evidence OR excluded.startup_evidence,founded=excluded.founded,observed=now() returning entity)
     update public.company_discovery_runs set state='complete',count=(select count(*) from imported),
       failure=null,updated=now() where slot in(select slot from fence)`;
   } catch (error) {
     await db`update public.company_discovery_runs set state=case when attempt>=3 then 'failed' else 'retry' end,
-      updated=now(), failure=${reason(error)},lease=now()+make_interval(secs=>${retryDelay(error, run.attempt)})
+      updated=now(), failure=${reason(error)},lease=now()+make_interval(secs=>${sourceDelay("registry", error, run.attempt)})
       where slot=${run.slot} and attempt=${run.attempt} and state='running'`;
   }
 }
@@ -203,16 +204,31 @@ export async function companyDirectory(request: Request, db: DB) {
   const selected = group.safeParse(filter);
   if (filter && !selected.success) return fail(422, "region");
   const region = selected.success ? selected.data : null;
-  const companies =
-    await db`select distinct on(entity) entity,region,country,name,website,source,founded,startup_evidence,observed,
-    (select count(*)::int from opportunities o join companies c on c.id=o.company
-      where c.domain=split_part(company_discovery.website,'/',3) and o.listed=1 and o.seen::timestamptz>now()-interval '7 days') active_jobs
-    from public.company_discovery where (${region}::text is null or region=${region})
-    order by entity,observed desc limit 50`;
+  const companies = await db`with registry as (
+      select distinct on(entity) * from public.company_discovery
+      where (${region}::text is null or region=${region}) order by entity,observed desc
+    ), directory as (
+      select 'employer:'||c.id entity,v.region,v.country,c.name,c.website,v.careers source,null::int founded,
+        false startup_evidence,v.checked observed,true verified,c.id employer,
+        c.facts->>'description' description,c.facts->>'industry' industry
+      from public.verified_employers v join companies c on c.id=v.company
+      where (${region}::text is null or v.region=${region})
+      union all
+      select d.entity,d.region,d.country,d.name,d.website,d.source,d.founded,d.startup_evidence,d.observed,false,
+        c.id,null,null from registry d left join companies c on c.domain=regexp_replace(split_part(d.website,'/',3),'^www[.]','')
+      where not exists(select 1 from public.verified_employers v where v.company=c.id)
+    )
+    select d.*,(select count(*)::int from opportunities o
+      where o.company=d.employer and o.listed=1 and o.seen::timestamptz>now()-interval '7 days') active_jobs,
+      (select jsonb_agg(jsonb_build_object('address',p.address,'role',p.role,'source',p.source,'status',p.status,'checked',p.checked))
+       from public.company_channels p where p.company=d.employer and p.checked>now()-interval '30 days') contacts
+    from directory d order by verified desc,observed desc,entity limit 100`;
   const coverage =
     await db`select region,count(distinct entity)::int companies,count(distinct country)::int countries,max(observed) observed
     from public.company_discovery group by region order by region`;
   const [latest] =
     await db`select region,state,count,failure,updated from public.company_discovery_runs order by slot desc limit 1`;
-  return reply({ companies, coverage, latest: latest ?? null });
+  const [community] =
+    await db`select count(distinct domain)::int leads,max(observed) observed from public.public_hiring_leads where posted>now()-interval '40 days'`;
+  return reply({ companies, coverage, latest: latest ?? null, community });
 }

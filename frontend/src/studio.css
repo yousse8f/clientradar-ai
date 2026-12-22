@@ -1352,3 +1352,23 @@ progress::-webkit-progress-value {
     opacity: 1;
   }
 }
+.overviewEvidence dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.overviewEvidence dl > div {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  min-inline-size: 0;
+}
+.overviewEvidence dt {
+  color: var(--muted);
+}
+.overviewEvidence dd {
+  margin: 4px 0 0;
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}

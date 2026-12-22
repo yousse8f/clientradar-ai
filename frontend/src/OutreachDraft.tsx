@@ -6,6 +6,8 @@ type Draft = {
   revision: number;
   opened?: string;
   self_reported_sent?: string;
+  approvedResume?: string;
+  gmailReady?: boolean;
 };
 type Props = {
   opportunity: {
@@ -226,6 +228,42 @@ export function OutreachDraft({ opportunity, api, t, ar }: Props) {
           >
             {t("Open Gmail compose|فتح نافذة الإنشاء في Gmail")}
           </a>
+          {draft.gmailReady &&
+            draft.approvedResume &&
+            recipient &&
+            opportunity.contact && (
+              <button
+                type="button"
+                onClick={() =>
+                  void run(async () => {
+                    if (
+                      !window.confirm(
+                        t(
+                          "Create a Gmail draft with your latest approved resume attached? You will review and send it manually.|إنشاء مسودة Gmail وإرفاق آخر سيرة معتمدة؟ ستراجع الرسالة وترسلها يدويًا.",
+                        ),
+                      )
+                    )
+                      return;
+                    await api("outreach/gmail-draft", {
+                      opportunity: opportunity.id,
+                      revision: draft.revision,
+                      resume: draft.approvedResume,
+                      recipient: opportunity.contact!.address,
+                      approved: true,
+                    });
+                    message(
+                      t(
+                        "Draft created. Open your Gmail Drafts folder to review it.|أُنشئت المسودة. افتح مجلد المسودات في Gmail لمراجعتها.",
+                      ),
+                    );
+                  })
+                }
+              >
+                {t(
+                  "Create Gmail draft with attachment|إنشاء مسودة Gmail مع مرفق",
+                )}
+              </button>
+            )}
           <button type="button" onClick={() => record("self_reported_sent")}>
             {t("Record that I sent it|تسجيل أنني أرسلت الرسالة")}
           </button>

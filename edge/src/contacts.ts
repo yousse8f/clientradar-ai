@@ -4,6 +4,9 @@ const functions: Record<string, string> = {
   careers: "Careers",
   recruitment: "Recruitment",
   talent: "Talent acquisition",
+  hiring: "Hiring team",
+  jobs: "Recruiting",
+  humanresources: "Human resources",
 };
 export function recruitmentChannel(content: string, companyDomain: string) {
   const domain = companyDomain.toLowerCase().replace(/^www\./, "");
@@ -12,7 +15,7 @@ export function recruitmentChannel(content: string, companyDomain: string) {
     .replaceAll("&gt;", ">")
     .replace(/<[^>]*>/g, " ");
   for (const hit of visible.matchAll(
-    /\b(recruiting|careers|recruitment|talent)@([a-z0-9.-]+\.[a-z]{2,})\b/gi,
+    /\b(recruiting|careers|recruitment|talent|hiring|jobs|humanresources)@([a-z0-9.-]+\.[a-z]{2,})\b/gi,
   )) {
     const index = hit.index ?? 0;
     const context = visible.slice(
@@ -31,6 +34,7 @@ export function recruitmentChannel(content: string, companyDomain: string) {
       return {
         address: hit[0].toLowerCase(),
         role: functions[hit[1].toLowerCase()],
+        evidence: context.replace(/\s+/g," ").trim().replace(/\b[^\s@]+@[^\s@]+\b/g,(value)=>value.toLowerCase()===hit[0].toLowerCase()?hit[0]:"[redacted]").slice(0,320),
       };
   }
   return null;

@@ -613,6 +613,42 @@ export function Overview({ data: d, t, go, date, run, busy, act }: any) {
           </button>
         ))}
       </div>
+      {d.intelligence && (
+        <section className="overviewEvidence">
+          <div className="row split">
+            <h2>{t("Discovery and workspace metrics|مؤشرات الاكتشاف ومساحة العمل")}</h2>
+            <small>{t("Updated|آخر تحديث")} · {date(d.intelligence.observed)}</small>
+          </div>
+          <dl>
+            {[
+              ["New directory companies · 7 days|شركات جديدة في الدليل · ٧ أيام",d.intelligence.registry_recent],
+              ["Employers with checked careers sources|جهات توظيف بمصادر وظائف مراجَعة",d.intelligence.verified_employers],
+              ["Listings seen · 7 days|إعلانات مرصودة · ٧ أيام",d.intelligence.active],
+              ["Your qualified matches|الفرص المؤهلة لملفك",m.jobs],
+              ["Your matches in review|فرصك قيد المراجعة",m.review],
+              ["Published contact addresses|عناوين تواصل منشورة",d.intelligence.published_contacts],
+              ["Verified mailboxes|صناديق بريد متحقق منها",d.intelligence.verified_mailboxes],
+              ["Resume versions|نسخ السير الذاتية",d.intelligence.resumes],
+              ["Outreach drafts|مسودات التواصل",d.intelligence.outreach_drafts],
+              ["Sent, reported by you|رسائل أبلغت بإرسالها",d.intelligence.reported_sent],
+              ["Provider-confirmed sends|إرسال مؤكد من مزود البريد",null],
+              ["Replies you logged|الردود التي سجلتها",p.received],
+              ["AI successes · 24 hours|طلبات ذكاء اصطناعي ناجحة · ٢٤ ساعة",d.intelligence.ai_success],
+              ["AI errors · 24 hours|أخطاء الذكاء الاصطناعي · ٢٤ ساعة",s.errors],
+              ["Your remaining AI calls · 24 hours|طلبات الذكاء الاصطناعي المتبقية لك · ٢٤ ساعة",Math.max(0,(d.features?.aiLimit??0)-(s.calls??0))],
+              ["Shared AI reservations left · UTC day|الحجوزات المشتركة المتبقية · يوم UTC",Math.max(0,12-(d.intelligence.reserved??0))],
+            ].map(([label,value])=>(
+              <div key={String(label)}>
+                <dt>{t(label)}</dt>
+                <dd>{value ?? t("Unavailable|غير متاح")}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>{d.intelligence.discovery_updated
+            ? t("Last source run|آخر تشغيل للمصادر")+" · "+date(d.intelligence.discovery_updated)
+            : t("No source run has been recorded yet.|لم يُسجل تشغيل للمصادر بعد.")}</p>
+        </section>
+      )}
       <div className="overviewGrid">
         <section className="pipeline">
           <div className="row split">

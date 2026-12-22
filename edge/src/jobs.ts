@@ -1,153 +1,184 @@
 import { scan, supportedScope } from "./tenders.ts";
-import { request, reason, sourceJson, retryDelay } from "./network.ts";
+import { request, reason } from "./network.ts";
 import { match, target, skills, matchingVersion } from "./match.ts";
 import { recruitmentChannel } from "./contacts.ts";
+import { jobBody, listBoard, sourceKinds } from "./ats.ts";
+import { sourceOutcome } from "./source-health.ts";
 import type { DB, Env } from "./index.ts";
 
 export async function enqueue(db: DB, manual: boolean, rules: any = {}) {
   return db`insert into radar_queue(source,slot)
-select id,date_trunc('hour',now()) from (select id,checked from sources where enabled=1 and kind='greenhouse'
-union all select null::int,(select max(slot)::text from radar_queue where source is null)) sources where not (coalesce(id,0)=any(${rules.disabledSources || []}::int[])) and (case when id is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end)
-and not exists(select from radar_queue q where q.source is not distinct from sources.id and (q.state in ('queued','running','paused') or q.slot=date_trunc('hour',now())))
-and (${manual} or extract(hour from now() at time zone 'UTC') =any(${rules.hours || [1, 7, 13, 19]}::int[]))
-order by checked nulls first,id limit greatest(0,least(3,${rules.discoveryLimit ?? 24}::int-(select count(*) from radar_queue where slot>now()-interval '24 hours'))) on conflict do nothing returning id`;
+select source.id,date_trunc('hour',now()) from (
+  select id,checked from sources where enabled=1 and kind=any(${[...sourceKinds]}::text[])
+  union all select null::int,(select max(slot)::text from radar_queue where source is null)
+) source left join public.source_health h on h.key=coalesce('board:'||source.id::text,'ted')
+where (h.next_at is null or h.next_at<=now()) and not (coalesce(source.id,0)=any(${rules.disabledSources || []}::int[]))
+and (case when source.id is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end)
+and not exists(select 1 from radar_queue q where q.source is not distinct from source.id and
+ (q.state in ('queued','running','paused') or q.slot=date_trunc('hour',now())))
+and (${manual} or extract(hour from now() at time zone 'UTC')=any(${rules.hours || [1, 7, 13, 19]}::int[]))
+order by h.updated nulls first, source.checked nulls first, source.id
+limit greatest(0,least(3,${rules.discoveryLimit ?? 24}::int-(select count(*) from radar_queue where slot>now()-interval '24 hours')))
+on conflict do nothing returning id`;
 }
-async function get(board: string, id = "") {
-  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(board) || (id && !/^\d+$/.test(id)))
-    throw Error();
-  return sourceJson(
-    "https://boards-api.greenhouse.io/v1/boards/" +
-      board +
-      "/jobs" +
-      (id ? "/" + id : ""),
-    {},
-  );
-}
-export async function shortlist(board: string) {
-  const data = await get(board);
-  if (!Array.isArray(data.jobs) || data.jobs.length > 2500) throw Error();
-  if (data.jobs.some((job: any) => !job || !Number.isSafeInteger(job.id) ||
-    typeof job.title !== "string" || typeof job.absolute_url !== "string"))
-    throw Error();
-  const priority = (v: any) =>
-    Number(/remote|worldwide|home based/i.test(v.location?.name)) +
-    Number(
-      /usa|united states|canada|australia|europe|emea|london/i.test(
-        v.location?.name,
-      ),
-    ) +
-    2 * Number(/contract|backend|full.stack|devops|mobile/i.test(v.title));
-  const options = data.jobs.filter(
-    (j: any) => target(j.title) && /^https:\/\//.test(j.absolute_url),
-  );
-  for (const row of options) row.priority = priority(row);
-  return {
-    options: options.sort(
-      (a: any, b: any) =>
-        b.priority - a.priority ||
-        String(b.updated_at).localeCompare(a.updated_at),
-    ),
-    received: data.jobs.length,
-  };
-}
+
 export async function discover(db: DB, rules: any = {}) {
   await db`update radar_queue set state='failed' where state in ('running','queued') and coalesce(lease,slot)<now() and attempt>=3`;
-  const [j] =
+  const [job] =
     await db`update radar_queue q set state='running',attempt=attempt+1,lease=now()+interval '5 minutes'
-where q.id=(select id from radar_queue where not(coalesce(source,0)=any(${rules.disabledSources || []}::int[])) and (case when source is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end) and (source is null or source in(select id from sources where enabled=1 and kind='greenhouse')) and attempt<3 and (state='queued' and (lease is null or lease<=now()) or state='running' and lease<now()) order by slot,id for update skip locked limit 1) returning q.*,(select board from sources where id=q.source) board,(select company from sources where id=q.source) company`;
-  if (!j) return;
+  where q.id=(select j.id from radar_queue j left join public.source_health h
+    on h.key=coalesce('board:'||j.source::text,'ted')
+    where not(coalesce(j.source,0)=any(${rules.disabledSources || []}::int[]))
+    and (h.next_at is null or h.next_at<=now())
+    and (case when j.source is null then ${rules.freelance !== false}::boolean else ${rules.remote !== false}::boolean end)
+    and (j.source is null or j.source in(select id from sources where enabled=1 and kind=any(${[...sourceKinds]}::text[])))
+    and j.attempt<3 and (j.state='queued' and (j.lease is null or j.lease<=now()) or j.state='running' and j.lease<now())
+    order by j.slot,j.id for update of j skip locked limit 1)
+  returning q.*,(select board from sources where id=q.source) board,
+  (select company from sources where id=q.source) company,(select kind from sources where id=q.source) kind`;
+  if (!job) return;
+  const attempt = { id: Number(job.id), attempt: Number(job.attempt) };
+  const key = job.source === null ? "ted" : "board:" + job.source;
   try {
-    if (j.source === null) return await scan(db, j);
-    const { options, received } = await shortlist(j.board);
-    const [employer] = await db`select domain from companies where id=${j.company}`;
-    const [limits] =
-      await db`select count(*)::int n from opportunities where company=${j.company} and created::timestamptz>now()-interval '24 hours'`;
-    let added = 0;
-    const checked = new Date().toISOString();
-    const urls = options.map((row: any) => row.absolute_url.split("?utm_")[0]);
-    const previous =
-      await db`with claim as (
-        select id from radar_queue where id=${j.id} and state='running' and attempt=${j.attempt} for update
-      ), active as (
-        select jsonb_array_elements_text(${JSON.stringify(urls)}::jsonb) url
-      ), closed as (
-        update opportunities o set listed=0 where o.company=${j.company} and o.listed=1 and ${received > 0}
-          and exists (select 1 from evidence e where e.opportunity=o.id and e.source=${j.source})
-          and not exists (select 1 from active where active.url=o.url) and exists (select 1 from claim)
-      )
-      update opportunities o set seen=${checked},listed=1 where o.company=${j.company}
-        and exists (select 1 from active where active.url=o.url) and exists (select 1 from claim)
-      returning o.url`;
-    const known = new Set(previous.map((x) => x.url));
-    const duplicates = known.size;
-    const cursor = options.findIndex((row: any) => row.id === j.result?.last_ats_id);
-    const remaining = cursor < 0 ? options : [
-      ...options.slice(cursor + 1),
-      ...options.slice(0, cursor + 1),
-    ];
-    for (const row of remaining) {
-      if (added >= 2 || limits.n + added >= 3) break;
-      const url = row.absolute_url.split("?utm_")[0];
-      if (known.has(url)) continue;
-      known.add(url);
-      const detail = await get(j.board, String(row.id));
-      if (detail.id !== row.id || typeof detail.content !== "string")
-        throw Error();
-      const body = detail.content
+    if (job.source === null) {
+      await scan(db, job);
+      await sourceOutcome(db, key, attempt, { ok: true });
+      return;
+    }
+    const snapshot = await listBoard(job.kind, job.board);
+    const relevant = snapshot.jobs.filter((post) => target(post.title));
+    const [employer] =
+      await db`select domain from companies where id=${job.company}`;
+    const [state] =
+      await db`select cursor from public.source_health where key=${key}`;
+    const seen = new Date().toISOString();
+    const urls = snapshot.jobs.map((item) => item.url);
+    const prior = await db`with claim as (
+      select id from radar_queue where id=${job.id} and attempt=${job.attempt} and state='running' for update
+    ), active as (select jsonb_array_elements_text(${JSON.stringify(urls)}::jsonb) url), closed as (
+      update opportunities o set listed=0
+      where o.company=${job.company} and o.listed=1 and ${snapshot.complete && urls.length > 0}
+      and exists(select 1 from evidence e where e.opportunity=o.id and e.source=${job.source})
+      and not exists(select 1 from active a where a.url=o.url)
+      and not exists(select 1 from evidence e join sources s on s.id=e.source where e.opportunity=o.id and e.source<>${job.source} and s.enabled=1)
+      and exists(select 1 from claim))
+    update opportunities o set seen=${seen},listed=1 where o.company=${job.company}
+    and exists(select 1 from active a where a.url=o.url) and exists(select 1 from claim) returning o.id,o.url`;
+    const known = new Map(prior.map((row) => [row.url, row.id]));
+    const mapped = new Map(
+      (await db`select external_id,opportunity from public.source_listings where source=${job.source}
+        and external_id in(select jsonb_array_elements_text(${JSON.stringify(relevant.map(row=>row.id))}::jsonb))`)
+        .map(row=>[row.external_id,row.opportunity])
+    );
+    const position = relevant.findIndex((row) => row.id === state?.cursor);
+    const rotation =
+      position < 0
+        ? relevant
+        : [...relevant.slice(position + 1), ...relevant.slice(0, position + 1)];
+    const batch = [
+      ...new Set([
+          ...rotation.filter((row) => !known.has(row.url) && !mapped.has(row.id)).slice(0, 1),
+        ...rotation,
+      ]),
+    ].slice(0, 2);
+    let added = 0,
+      updated = 0,
+      channels = 0;
+    for (const post of batch) {
+      const content = await jobBody(job.kind, job.board, post);
+      const body = content
         .replaceAll("&lt;", "<")
         .replaceAll("&gt;", ">")
+        .replace(/<\/(p|li|div|h[1-6])>|<br\s*\/?>/gi, "\n")
         .replace(/<[^>]*>/g, " ")
         .replace(/&\w+;/g, " ")
-        .replace(/\s+/g, " ")
+        .replace(/[^\S\n]+/g, " ")
         .replace(/\S+@\S+/g, "[redacted]")
+        .trim()
         .slice(0, 16000);
-      const loc = String(row.location?.name || "").slice(0, 160);
-      const title = row.title.slice(0, 250);
-      const channel = employer?.domain ? recruitmentChannel(detail.content, employer.domain) : null;
-      const fingerprint =
-        j.company + "|" + url + "|" + title.toLowerCase().trim();
-      const saved =
-        await db`with locked as (select id from radar_queue where id=${j.id} and attempt=${j.attempt} and state='running' for update),
-o as (insert into opportunities(created,company,title,url,location,market,remote,category,status,adjustment,feedback,fingerprint,seen,listed)
-select ${checked},${j.company},${title},${url},${loc},'Unknown','Unknown','job','New',0,0,encode(sha256(convert_to(${fingerprint},'UTF8')),'hex'),${checked},1 from locked on conflict do nothing returning id,company,url),
-legacy as (insert into scores(created,opportunity,total,breakdown,confidence,quality,priority)
-select ${checked},id,0,'{"Decision":"Review"}'::json,'Review','Listing','Low' from o),
-e as (insert into evidence(created,opportunity,source,url,body,digest) select ${checked},id,${j.source},url,${body},encode(sha256(convert_to(${body},'UTF8')),'hex') from o),
-channels as (insert into public.job_channels(opportunity,address,role,source)
-  select id,${channel?.address ?? null},${channel?.role ?? null},url from o where ${!!channel}),
-checkpoint as (update radar_queue set result=coalesce(result,'{}'::jsonb)||jsonb_build_object('last_ats_id',${row.id}::int)
-  where id in(select id from locked))
-select id from o`;
-      added += saved.length;
+      if (!body) continue;
+      const channel = employer?.domain
+        ? recruitmentChannel(content, employer.domain)
+        : null;
+      const priorId = known.get(post.url) ?? mapped.get(post.id) ?? null;
+      const [saved] =
+        await db`with claim as (select id from radar_queue where id=${job.id} and attempt=${job.attempt} and state='running' for update),
+      inserted as (
+        insert into opportunities(created,company,title,url,location,market,remote,category,status,adjustment,feedback,fingerprint,seen,listed)
+        select ${seen},${job.company},${post.title},${post.url},${post.location},'Unknown','Unknown','job','New',0,0,
+          encode(sha256(convert_to(${job.company + "|" + post.url + "|" + post.title.toLowerCase().trim()},'UTF8')),'hex'),${seen},1 from claim where ${priorId}::int is null
+        on conflict do nothing returning id
+      ), changed as (
+        update opportunities set title=${post.title},location=${post.location},url=${post.url},listed=1,seen=${seen}
+        where id=${priorId} and exists(select 1 from claim) returning id
+      ), selected as (select id from inserted union all select id from changed), legacy as (
+        insert into scores(created,opportunity,total,breakdown,confidence,quality,priority)
+        select ${seen},id,0,'{"Decision":"Review"}'::json,'Review','Listing','Low' from inserted
+      ), details as (
+        insert into evidence(created,opportunity,source,url,body,digest)
+        select ${seen},id,${job.source},${post.url},${body},encode(sha256(convert_to(${body},'UTF8')),'hex') from selected
+        on conflict(opportunity,digest) do nothing returning id
+      ), tracking as (
+        insert into public.source_listings(source,external_id,opportunity,published)
+        select ${job.source},${post.id},id,${post.published}::timestamptz from selected
+        on conflict(source,external_id) do update set checked=now(),published=coalesce(excluded.published,source_listings.published),opportunity=excluded.opportunity
+      ), channel as (
+        insert into public.job_channels(opportunity,address,role,source,evidence)
+        select id,${channel?.address ?? null},${channel?.role ?? null},${post.url},${channel?.evidence ?? null}
+        from selected where ${!!channel}
+        on conflict(opportunity) do update set address=excluded.address,role=excluded.role,source=excluded.source,
+          evidence=excluded.evidence,checked=now() returning opportunity
+      ), removed_channel as (
+        delete from public.job_channels where opportunity in(select id from selected) and not ${!!channel}
+      ) select (select count(*)::int from inserted) added,(select count(*)::int from details) updated,(select count(*)::int from channel) channels`;
+      added += saved.added;
+      updated += saved.updated;
+      channels += saved.channels;
     }
-    await db`with done as (update radar_queue set state='complete',result=(coalesce(result,'{}'::jsonb)-'error')||${JSON.stringify({ received, excluded: received - options.length, added, duplicates, eligible: options.length })}::jsonb where id=${j.id} and attempt=${j.attempt} and state='running' returning source)
-update sources set checked=${checked} where id in(select source from done)`;
+    await db`with done as (update radar_queue set state='complete',
+      result=${JSON.stringify({ received: snapshot.jobs.length, eligible: relevant.length, added, updated, channels, duplicates: prior.length, completeSnapshot: snapshot.complete })}::jsonb
+      where id=${job.id} and attempt=${job.attempt} and state='running' returning source)
+      update sources set checked=${seen} where id in(select source from done)`;
+    await sourceOutcome(db, key, attempt, {
+      ok: true,
+      cursor: batch.at(-1)?.id,
+    });
   } catch (error) {
-    await db`update radar_queue set lease=now()+make_interval(secs=>${retryDelay(error,j.attempt)}),result=coalesce(result,'{}'::jsonb)||jsonb_build_object('error',${reason(error)}::text),state=case when attempt>=3 then 'failed' else 'queued' end where id=${j.id} and state='running' and attempt=${j.attempt}`;
+    await sourceOutcome(db, key, attempt, { ok: false, error });
   }
 }
-export async function rescore(db: DB, size = 6, tenant = false, lease?: string, readClaims = tenant) {
+
+export async function rescore(
+  db: DB,
+  size = 6,
+  tenant = false,
+  lease?: string,
+  readClaims = tenant,
+) {
   const [p] =
     await db`select details,revision from profiles cross join radar_control where owner=1`;
   if (!p) return 0;
-  const claims = readClaims ? await db`select c.id,c.kind,substr(d.document,c.start_at,c.span_length) evidence
+  const claims = readClaims
+    ? await db`select c.id,c.kind,substr(d.document,c.start_at,c.span_length) evidence
     from workspace.cv_claims c join workspace.cv_revisions d on d.tenant=c.tenant and d.id=c.revision
     where d.id=(select id from workspace.cv_revisions order by created desc,id desc limit 1)
-    order by c.start_at limit 200` : [];
+    order by c.start_at limit 200`
+    : [];
   const rows =
-    await db`select o.id,title,location,category,left(e.body,8000) body from opportunities o left join radar_fit f on o.id=f.opportunity
-left join lateral(select body from evidence where opportunity=o.id order by id desc limit 1)e on true
-where o.listed=1 and (f.revision is distinct from ${p.revision} or f.fit->>'version' is distinct from ${String(matchingVersion)}) order by o.listed desc, o.id desc limit ${size}`;
+    await db`select o.id,title,location,category,left(e.body,8000) body,e.id as evidence_id from opportunities o left join radar_fit f on o.id=f.opportunity
+left join lateral(select id,body,created from evidence where opportunity=o.id order by id desc limit 1)e on true
+where o.listed=1 and (f.revision is distinct from ${p.revision} or f.fit->>'version' is distinct from ${String(matchingVersion)}
+or e.created::timestamptz>f.checked) order by o.id desc limit ${size}`;
   if (!rows.length) return 0;
   const batch = rows.map((o) => ({
     id: o.id,
-    fit: match(
-      o.title,
-      o.location || "",
-      o.body || "",
-      o.category,
-      { ...p.details, claims },
-    ),
+    fit: {
+      ...match(o.title, o.location || "", o.body || "", o.category, {
+        ...p.details,
+        claims,
+      }),
+      sourceEvidenceId: o.evidence_id,
+    },
   }));
   if (tenant)
     await db`with claim as (select revision from radar_control where revision=${p.revision}
@@ -217,8 +248,7 @@ export async function qualify(
       await db`select notice,excerpt body from radar_tenders t cross join radar_control c where c.ai and deadline>current_date and t.checked>now()-interval '7 days' and analysis is null and (select count(*) from radar_usage u where u.notice=t.notice and started>now()-interval '24 hours')<3 order by deadline limit 1`;
   if (!item?.body) return false;
   const provider = env.GROQ_KEY ? "groq" : "workers-ai";
-  const [ticket] =
-    await db`with budget as (
+  const [ticket] = await db`with budget as (
       insert into public.radar_ai_budget(day,reserved)
       select (now() at time zone 'UTC')::date,1
       where (select count(*) from radar_usage where started>now()-interval '24 hours')<${env.AI_LIMIT ?? 12}

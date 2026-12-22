@@ -16,6 +16,10 @@ const keys = createRemoteJWKSet(
 );
 const flow = "__Host-flow",
   scope = "https://www.googleapis.com/auth/gmail.metadata";
+export const composeScope = "https://www.googleapis.com/auth/gmail.compose";
+function mailScope(env:Env) {
+  return env.GMAIL_COMPOSE_APPROVED==="true" ? composeScope : scope;
+}
 const encode = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const decode = (v: string) => Uint8Array.from(atob(v), (s) => s.charCodeAt(0));
 async function vault(
@@ -54,6 +58,20 @@ async function vault(
       ),
     ]),
   );
+}
+export async function gmailDraftToken(env:Env,db:DB,actor:Actor){
+  if(env.GMAIL_COMPOSE_APPROVED!=="true"||!googleReady(env,true))return null;
+  const [mail]=await db`select cipher from workspace.mailboxes where provider='gmail' and capability='compose'`;
+  if(!mail)return null;
+  const response=await request("https://oauth2.googleapis.com/token",{
+    method:"POST",body:new URLSearchParams({
+      client_id:env.GMAIL_CLIENT_ID!,client_secret:env.GMAIL_CLIENT_SECRET!,
+      grant_type:"refresh_token",refresh_token:await vault(env,actor.id,mail.cipher,true),
+    }),
+  });
+  if(!response.ok)return null;
+  const data=await response.json() as {scope?:string;access_token?:string};
+  return (!data.scope||data.scope.split(" ").includes(composeScope)) && typeof data.access_token==="string"?data.access_token:null;
 }
 export async function connectGoogle(
   req: Request,
@@ -138,7 +156,7 @@ export async function connectGoogle(
     client_id: (gmail ? env.GMAIL_CLIENT_ID : env.GOOGLE_CLIENT_ID)!,
     redirect_uri: env.APP_ORIGIN + "/api/auth/callback",
     response_type: "code",
-    scope: gmail ? "openid email " + scope : "openid email",
+    scope: gmail ? "openid email " + mailScope(env) : "openid email",
     state,
     nonce,
     code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
@@ -295,11 +313,13 @@ export async function callback(
     },
   });
   if (mail) {
-    if (!data.refresh_token || !data.scope?.split(" ").includes(scope))
+    if (!data.refresh_token || !data.scope?.split(" ").includes(mailScope(env)))
       return fail(403, "consent");
     trace.stage = "mailbox";
     const local = scopeDb(account.id);
-    await local`insert into workspace.mailboxes(provider,cipher) values('gmail',${await vault(env, account.id, data.refresh_token)}) on conflict(tenant,provider) do update set cipher=excluded.cipher`;
+    await local`insert into workspace.mailboxes(provider,cipher,capability)
+      values('gmail',${await vault(env, account.id, data.refresh_token)},${mailScope(env)===composeScope?"compose":"metadata"})
+      on conflict(tenant,provider) do update set cipher=excluded.cipher,capability=excluded.capability`;
   } else if (f.purpose === "link") {
     if (account.email !== email || account.google) return fail(403, "identity");
     trace.stage = "link";

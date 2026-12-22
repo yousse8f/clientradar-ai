@@ -41,7 +41,13 @@ export async function outreach(
   if (!listing) return fail(404, "opportunity");
   if (request.method === "GET") {
     const [draft] =
-      await db`select subject,body,revision,opened,self_reported_sent,updated
+      await db`select subject,body,revision,opened,self_reported_sent,updated,
+      (select r.id from workspace.resume_versions r where r.opportunity=${id} and r.approved is not null
+       and not exists(select 1 from jsonb_array_elements(r.facts) f
+         where not exists(select 1 from workspace.cv_claims c where c.id=(f->>'id')::uuid))
+       order by r.approved desc limit 1) as "approvedResume",
+      (${env.GMAIL_COMPOSE_APPROVED==="true" && rules.integrations && rules.cv} and
+        exists(select 1 from workspace.mailboxes where provider='gmail' and capability='compose')) as "gmailReady"
       from workspace.outreach_drafts where opportunity=${id}`;
     return reply(draft ?? null);
   }

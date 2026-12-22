@@ -20,7 +20,7 @@ type Props = {
   api: (route: string, body?: unknown) => Promise<any>;
   ar: boolean;
   t: (copy: string) => string;
-  go: (page: number) => void;
+  go: (page: number, query?: string) => void;
   supportEmail?: string;
 };
 
@@ -34,6 +34,9 @@ export function WorkspaceHelp({ api, ar, t, go, supportEmail }: Props) {
   const [busy, wait] = useState(false);
   const [useAI, consent] = useState(false);
   const [topic, chooseTopic] = useState("help");
+  const [records, setRecords] = useState<
+    { page: number; label: string; query: string }[]
+  >([]);
   const [history, remember] = useState<{ question: string; answer: string }[]>(
     [],
   );
@@ -43,6 +46,7 @@ export function WorkspaceHelp({ api, ar, t, go, supportEmail }: Props) {
   useEffect(() => () => voice.current?.abort(), []);
   async function ask(question: string) {
     wait(true);
+    setRecords([]);
     try {
       if (useAI) {
         try {
@@ -55,12 +59,17 @@ export function WorkspaceHelp({ api, ar, t, go, supportEmail }: Props) {
           });
           if (typeof result.answer !== "string") throw Error("answer");
           show(result.answer);
+          setRecords(Array.isArray(result.records) ? result.records : []);
           remember([...history, { question, answer: result.answer }].slice(-3));
-        } catch {
+        } catch (error) {
           show(
-            t(
-              "AI is unavailable or its quota is exhausted. Turn off AI to use workspace help.|الذكاء الاصطناعي غير متاح أو استُنفدت حصته. أوقفه لاستخدام مساعدة مساحة العمل.",
-            ),
+            error instanceof Error && error.message === "429"
+              ? t(
+                  "The AI quota is exhausted. You can still use workspace help.|استُنفدت حصة الذكاء الاصطناعي. ما زالت المساعدة متاحة.",
+                )
+              : t(
+                  "AI is unavailable. You can still use workspace help.|الذكاء الاصطناعي غير متاح. ما زالت المساعدة متاحة.",
+                ),
           );
         }
         return;
@@ -209,6 +218,13 @@ export function WorkspaceHelp({ api, ar, t, go, supportEmail }: Props) {
                   <option value="history">
                     {t("Application activity|نشاط الطلبات")}
                   </option>
+                  <option value="portfolio">{t("Portfolio|المشاريع")}</option>
+                  <option value="companies">
+                    {t("Company research|البحث عن الشركات")}
+                  </option>
+                  <option value="outreach">
+                    {t("Email preparation|إعداد البريد")}
+                  </option>
                 </select>
               </label>
             )}
@@ -245,6 +261,23 @@ export function WorkspaceHelp({ api, ar, t, go, supportEmail }: Props) {
               <p role="status" dir="auto" style={{ whiteSpace: "pre-line" }}>
                 {answer}
               </p>
+              {records.length > 0 && (
+                <ul>
+                  {records.map((record, index) => (
+                    <li key={index}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dialog.current?.close();
+                          go(record.page, record.query);
+                        }}
+                      >
+                        {record.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {"speechSynthesis" in window && (
                 <button
                   type="button"
