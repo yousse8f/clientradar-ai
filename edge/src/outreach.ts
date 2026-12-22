@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DB, Env } from "./index.ts";
 import { aiTask } from "./agents.ts";
+import { matchingVersion } from "./match.ts";
 import { fail, reply } from "./platform.ts";
 
 const input = z.discriminatedUnion("action", [
@@ -64,7 +65,9 @@ export async function outreach(
   if (action.action === "save" || action.action === "suggest") {
     const [fit] =
       await db`select f.fit from radar_fit f cross join radar_control c
-      where f.opportunity=${id} and f.revision=c.revision and f.fit->>'eligibility'='pass'`;
+      where f.opportunity=${id} and f.revision=c.revision and f.fit->>'eligibility'='pass'
+      and f.fit->>'version'=${String(matchingVersion)}
+      and not exists(select 1 from evidence e where e.opportunity=f.opportunity and e.created::timestamptz>f.checked)`;
     if (!fit) return fail(409, "eligibility");
     if (action.action === "suggest") {
       if (!rules.cv) return fail(403, "feature");

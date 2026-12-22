@@ -216,7 +216,7 @@ export async function acceptance(client, env) {
   await run(b, "cv/revoke", { id: confirmed.id }, 404);
   await run(a, "outreach/gmail-draft", {opportunity:1,revision:1,resume:"00000000-0000-4000-8000-000000000001",recipient:"recruiting@example.org",approved:true},403);
   await run(b, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" }, 409);
-  await local(a)`insert into radar_fit(opportunity,revision,fit) select 1,revision,'{"eligibility":"pass","version":2}'::jsonb from radar_control on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit`;
+  await local(a)`insert into radar_fit(opportunity,revision,fit) select 1,revision,'{"eligibility":"pass","version":4}'::jsonb from radar_control on conflict(tenant,opportunity) do update set revision=excluded.revision,fit=excluded.fit,checked=now()`;
   const draft = await run(a, "outreach/1", { action: "save", revision: 0, subject: "Fixture", body: "Fixture" });
   assert.equal(await run(b, "outreach/1"), null);
   await run(b, "outreach/1", { action: "opened", revision: draft.revision }, 409);

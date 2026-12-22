@@ -225,7 +225,7 @@ export async function admin(req: Request, db: DB, env: Env, a: Actor) {
       resource === "users"
         ? await db`select a.id,a.role,a.disabled,a.created,a.overrides,o.calls,o.jobs from radar_accounts a join radar_ops o using(id) where a.id::text ilike ${filter} or a.role ilike ${filter} order by created desc,a.id limit ${limit} offset ${offset}`
         : resource === "sources"
-          ? await db`select id,board,enabled=1 enabled from sources where kind in ('greenhouse','lever','lever-eu','ashby','smartrecruiters') and board ilike ${filter} order by id limit ${limit} offset ${offset}`
+          ? await db`select id,board,enabled=1 enabled from sources where kind in ('greenhouse','lever','lever-eu','ashby','smartrecruiters','workable') and board ilike ${filter} order by id limit ${limit} offset ${offset}`
           : resource === "jobs"
             ? await db`select * from (select tenant account,id,state,slot,attempt from radar_jobs union all select a.id,q.id,q.state,q.slot,q.attempt from radar_queue q cross join radar_accounts a where a.legacy) j where state ilike ${filter} order by slot desc,id,account limit ${limit} offset ${offset}`
             : await db`select id,actor,action,target,created from radar_events where kind=${resource} and action ilike ${filter} order by id desc limit ${limit} offset ${offset}`;

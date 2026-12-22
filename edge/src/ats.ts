@@ -7,6 +7,7 @@ export const sourceKinds = [
   "lever-eu",
   "ashby",
   "smartrecruiters",
+  "workable",
 ] as const;
 type Kind = (typeof sourceKinds)[number];
 type Job = {
@@ -92,6 +93,14 @@ const smart = z.object({
     )
     .max(100),
 });
+const workable = z.object({
+  jobs:z.array(z.object({
+    shortcode:id,title:z.string().min(1),shortlink:z.string(),
+    city:z.string().nullish(),country:z.string().nullish(),
+    telecommuting:z.boolean().nullish(),published_on:z.string().nullish(),
+    description:z.string().nullish(),
+  })).max(200),
+});
 const trusted: Record<Kind, string[]> = {
   greenhouse: [
     "boards.greenhouse.io",
@@ -102,8 +111,9 @@ const trusted: Record<Kind, string[]> = {
   "lever-eu": ["jobs.eu.lever.co"],
   ashby: ["jobs.ashbyhq.com"],
   smartrecruiters: ["jobs.smartrecruiters.com"],
+  workable: ["apply.workable.com"],
 };
-function postingUrl(raw: string, kind: Kind, board: string) {
+function postingUrl(raw: string, kind: Kind, board: string, jobId: string) {
   let url: URL;
   try {
     url = new URL(raw);
@@ -116,7 +126,8 @@ function postingUrl(raw: string, kind: Kind, board: string) {
     url.password ||
     url.port ||
     !trusted[kind].includes(url.hostname) ||
-    url.pathname.split("/")[1]?.toLowerCase() !== board.toLowerCase()
+    (kind==="workable" ? url.pathname.replace(/\/$/,"")!=="/j/"+jobId
+      : url.pathname.split("/")[1]?.toLowerCase() !== board.toLowerCase())
   )
     return null;
   url.search = "";
@@ -175,7 +186,7 @@ export async function listBoard(
         url: row.hostedUrl,
         body: row.descriptionPlain,
         location: location(row.categories?.location, row.workplaceType),
-        published: time(row.createdAt),
+        published: null,
       }));
       break;
     }
@@ -220,11 +231,23 @@ export async function listBoard(
         ),
         published: time(row.releasedDate),
       }));
+      break;
+    }
+    case "workable":{
+      // Workable's documented public accounts endpoint redirects to this exact widget host.
+      const payload=workable.parse(await sourceJson("https://apply.workable.com/api/v1/widget/accounts/"+board+"?details=true",{}));
+      jobs=payload.jobs.map(row=>({
+        id:row.shortcode,title:row.title,url:row.shortlink,body:row.description??undefined,
+        location:location([row.city,row.country].filter(Boolean).join(", "),row.telecommuting?"remote":null),
+        published:time(row.published_on??undefined),
+      }));
+      complete=jobs.length<200;
+      break;
     }
   }
   const sanitized = new Map<string, Job>();
   for (const row of jobs) {
-    const url = postingUrl(row.url, kind, board);
+    const url = postingUrl(row.url, kind, board,row.id);
     if (!url || !id.safeParse(row.id).success) {
       complete = false;
       continue;

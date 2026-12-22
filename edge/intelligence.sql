@@ -86,7 +86,7 @@ BEGIN
       SELECT o.id,o.title,o.company,o.url,o.location,o.seen,o.listed,o.category,
       coalesce((select status from workspace.activities where opportunity=o.id order by id desc limit 1),'New') status
       FROM public.opportunities o WHERE o.category='job' AND EXISTS(
-        SELECT FROM public.sources s WHERE s.company=o.company AND s.enabled=1 AND s.kind IN ('greenhouse','lever','lever-eu','ashby','smartrecruiters')
+        SELECT FROM public.sources s WHERE s.company=o.company AND s.enabled=1 AND s.kind IN ('greenhouse','lever','lever-eu','ashby','smartrecruiters','workable')
       )$view$;
     EXECUTE $due$CREATE OR REPLACE VIEW public.radar_score_due AS
       SELECT c.tenant,c.heartbeat,c.score_attempt FROM workspace.radar_control c

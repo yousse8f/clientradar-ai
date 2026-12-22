@@ -30,21 +30,22 @@ const commentSchema = z.object({
   deleted: z.boolean().optional(),
 });
 export function announcedCompany(html: string) {
-  const line = html.split(/<p>|<br\s*\/?>/i)[0]?.slice(0, 1500) || "";
+  const excerpt = html.slice(0, 2400);
   if (
-    !/\b(hiring|engineer|developer|frontend|backend|design|software)\b/i.test(
-      line,
+    !/\b(hiring|engineers?|developers?|frontend|backend|design|software)\b/i.test(
+      excerpt.replace(/<[^>]*>/g, " "),
     )
   )
     return null;
-  for (const match of line.matchAll(/href="(https:\/\/[^"<>{} ]+)"/g)) {
+  for (const match of excerpt.matchAll(/href="([^"<>{} ]+)"/g)) {
     let url: URL;
     try {
-      url = new URL(match[1]);
+      url = new URL(match[1].replace(/&#x2f;|&#47;/gi, "/"));
     } catch {
       continue;
     }
     if (
+      url.protocol !== "https:" ||
       url.username ||
       url.password ||
       url.port ||
@@ -77,7 +78,7 @@ export async function publicHiringIntake(db: DB) {
         : null;
     const payload = searchResult.parse(
       await sourceJson(
-        "https://hn.algolia.com/api/v1/search_by_date?query=Who%20is%20hiring&tags=story%2Cauthor_whoishiring&hitsPerPage=5",
+        "https://hn.algolia.com/api/v1/search_by_date?query=Who%20is%20hiring&tags=story%2Cauthor_whoishiring&hitsPerPage=5&attributesToRetrieve=objectID,title,author&attributesToHighlight=",
         {},
         32000,
       ),

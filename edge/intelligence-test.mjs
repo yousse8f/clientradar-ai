@@ -176,6 +176,11 @@ const fetcher = globalThis.fetch;
 try {
   globalThis.fetch = async (url) => {
     const s = String(url);
+    if (s.includes("apply.workable.com"))
+      return Response.json({jobs:[{
+        shortcode:"AB12",title:"Software Engineer",shortlink:"https://apply.workable.com/j/AB12",
+        country:"France",city:"Paris",published_on:"2026-12-01",description:"<p>Python required</p>",
+      }]});
     if (s.includes("posting-api"))
       return Response.json({
         jobs: [
@@ -237,6 +242,10 @@ try {
   );
   const lever = await listBoard("lever", "example");
   assert.equal(lever.jobs[0].location, "Toronto");
+  const workable = await listBoard("workable", "example");
+  assert.equal(workable.jobs[0].location, "Paris, France");
+  assert.equal(workable.jobs[0].published, "2026-12-01T00:00:00.000Z");
+  assert.equal(await jobBody("workable", "example", workable.jobs[0]), "<p>Python required</p>");
   const smart = await listBoard("smartrecruiters", "example");
   assert.equal(smart.complete, false);
   assert.equal(
@@ -278,6 +287,7 @@ assert.equal(
   ),
   null,
 );
+assert.equal(announcedCompany('Example engineers<p><a href="https:&#x2F;&#x2F;www.example.org&#x2F;jobs">Careers</a>')?.domain, "example.org");
 const signedFacts = ["Built Python & React services.", "قاد مشروعاً"];
 const files = unzipSync(resumeAttachment(signedFacts));
 assert(strFromU8(files["word/document.xml"]).includes("Python &amp; React"));

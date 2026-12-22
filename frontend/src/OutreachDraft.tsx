@@ -179,11 +179,13 @@ export function OutreachDraft({ opportunity, api, t, ar }: Props) {
               subject: draft.subject,
               body: draft.body,
             });
+            const current = await api(path).catch(() => null);
             set({
               ...draft,
               ...saved,
               opened: undefined,
               self_reported_sent: undefined,
+              ...current,
             });
             edit(false);
             message(t("Draft saved.|تم حفظ المسودة."));
