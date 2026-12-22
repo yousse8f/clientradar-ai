@@ -1,1 +1,4 @@
 Read TASKS.md, PROGRESS.md and TESTING.md on restart. Recheck the working tree and available services before resuming open tests. Preserve owner data and never stage .env, dumps, AI weights or collected datasets. Keep fixtures isolated. Sources require authorization. No automated outreach or paid activations. Review diffs, run tests and record concrete results before delivery.
+
+
+For frontend changes read .agents/skills/ui-ux-pro-max/SKILL.md and .agents/skills/frontend-design/SKILL.md before implementation. Use the local UI/UX Pro Max search with generic, non-private terms. Apply its accessibility, touch, keyboard, feedback and RTL checks alongside the composition and typography principles from Frontend Design. Consult DESIGN_SYSTEM.md. Inspect desktop and mobile screenshots in both directions and test reduced motion. Keep upstream licenses and revision pins in .agents/REVISIONS.md. Never run upstream installers or upload project or account data to design tools.
