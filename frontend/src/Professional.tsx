@@ -27,6 +27,11 @@ const personal = {
   salary: "Salary and currency|الراتب والعملة",
   freelance: "Freelance preferences|تفضيلات العمل الحر",
 };
+const profileGroups = [
+  ["Professional background|الخلفية المهنية", ["fullName", "title", "specialization", "experience", "years", "country", "languages", "links", "github", "interests"]],
+  ["Technical skills|المهارات التقنية", ["proficiency", "languagesCode", "frameworks", "databases", "cloud", "ai", "mobile", "backend", "frontend", "devops", "apis", "automation"]],
+  ["Work preferences|تفضيلات العمل", ["markets", "industries", "salary", "freelance"]],
+] as const;
 const project = {
   name: "Project name|اسم المشروع",
   description: "Description|الوصف",
@@ -171,13 +176,7 @@ export function Professional({
         void run(async () => {
           await api("details", info);
           await reload();
-          message(
-            edge
-              ? t(
-                  "Saved. Scores will refresh in batches.|تم الحفظ وستحدث الدرجات تدريجياً",
-                )
-              : t("Saved and rescored|تم الحفظ وإعادة التقييم"),
-          );
+          message("");
         });
       }}
     >
@@ -243,7 +242,10 @@ export function Professional({
         ) : (
           <>
             <h2>{t("Matching preferences|تفضيلات المطابقة")}</h2>
-            {fields(personal, info, patch)}
+            {edge ? profileGroups.map(([title, keys], index) => <details className="professional-group" key={title} open={index === 0}>
+              <summary>{t(title)}</summary>
+              {fields(Object.fromEntries(keys.map((key) => [key, personal[key]])), info, patch)}
+            </details>) : fields(personal, info, patch)}
             <label>
               {t("Can work remotely|إمكانية العمل عن بعد")}
               <select

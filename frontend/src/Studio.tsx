@@ -1,6 +1,6 @@
+import { useOperationPending } from "./operationPending";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
-  Compass,
   PanelLeft,
   Search,
   Plus,
@@ -14,7 +14,6 @@ import {
   LogOut,
   X,
   Languages,
-  ArrowUpRight,
   Radio,
   Calendar,
   FileText,
@@ -29,19 +28,42 @@ import {
   Building,
   Layers,
 } from "lucide-react";
-import "@fontsource-variable/manrope";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
 import "./studio.css";
+import "./identity.css";
+export function RadarMark() {
+  return (<svg viewBox="0 0 40 40" aria-hidden="true" width="32" height="32" fill="none">
+          <g stroke="currentColor" strokeWidth="1">
+            <circle cx="20" cy="20" r="15" opacity=".65" />
+            <circle cx="20" cy="20" r="10" opacity=".45" />
+            <circle cx="20" cy="20" r="5" opacity=".35" />
+          </g>
+          <g className="brand-sweep">
+            <path d="M20 20V5a15 15 0 0 0-10.6 4.4Z" fill="#a5f2d1" opacity=".26"/>
+            <path d="M20 20V5" stroke="#d8ffec" strokeWidth="1.5" strokeLinecap="round"/>
+          </g>
+          <circle cx="27" cy="13" r="1.8" fill="#dcffec"/>
+          <circle className="brand-ping" cx="27" cy="13" r="2.8" stroke="#bdffdc"/>
+          <circle cx="13" cy="25" r="1.3" fill="#92eac1"/>
+          <circle cx="20" cy="20" r="1.5" fill="white"/>
+        </svg>);
+}
+export function DelayedRadar({ label }: { label: string }) {
+  const [visible, show] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => show(true), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <span className="inline-radar" role={visible ? "status" : undefined} aria-label={visible ? label : undefined}>{visible && <RadarMark />}</span>;
+}
 export function Brand() {
   return (
-    <div className="word">
-      <span className="mark">
-        <Compass size={24} />
+    <div className="word radar-brand" dir="ltr" title="ClientRadar AI">
+      <span className="mark" aria-hidden="true">
+        <RadarMark />
       </span>
-      <span>
-        ClientRadar <b>AI</b>
-      </span>
+      <span className="brand-type">Client<wbr/>Radar <b>AI</b></span>
     </div>
   );
 }
@@ -120,12 +142,10 @@ export function useAppearance(p: any) {
       );
     paint();
     m.addEventListener("change", paint);
-    root.dataset.accent = p.accent || "blue";
     root.dataset.density = p.density || "comfortable";
     root.dataset.motion = p.reduce ? "reduce" : "auto";
     return () => {
       m.removeEventListener("change", paint);
-      delete root.dataset.accent;
       delete root.dataset.density;
       delete root.dataset.motion;
     };
@@ -175,9 +195,9 @@ export function Shell({
   lang,
   refresh,
   prefs,
-  notify,
   settings,
 }: any) {
+  const operationPending = useOperationPending();
   const [pop, open] = useState(""),
     [term, search] = useState(""),
     [hits, results] = useState<any[]>([]),
@@ -185,9 +205,10 @@ export function Shell({
   const top = useRef<HTMLDivElement>(null),
     notice = alerts(data, t);
   const group = [
-    [t("Explore|استكشاف"), [0, 1, 11, 2, 3, 4]],
-    [t("Workspace|مساحة العمل"), [5, 6, 7, 12, 13, 14]],
-    [t("Insights|تحليلات"), [8, 9]],
+    [t("Workspace|مساحة العمل"), [0, 1, 4, 3, 2, 11]],
+    [t("Career|المسار المهني"), [5, 6, ...(data.features?.cv === true ? [16] : [])]],
+    [t("Outreach|التواصل"), [12, 13, 7, 14]],
+    [t("Activity|النشاط"), [8, 9]],
   ] as [string, number[]][];
   const title = t(pages[page]),
     area = group.find((g) => g[1].includes(page))?.[0] || t("Account|الحساب");
@@ -289,7 +310,7 @@ export function Shell({
   const rail = (
     <>
       <Brand />
-      <nav>
+      <nav aria-label={t("Workspace navigation|التنقل في مساحة العمل")}>
         {group.map(([label, entries]) => (
           <div key={label}>
             <small>{label}</small>
@@ -297,19 +318,7 @@ export function Shell({
           </div>
         ))}
       </nav>
-      <footer>
-        {nav(10)}
-        {data.features?.cv === true && nav(15)}
-        <button className="identity" onClick={() => navigate(10)} title={name}>
-          <Avatar data={data} />
-          <span>
-            <b>{name}</b>
-            <small>
-              {data.personal?.title || t("Personal workspace|مساحة شخصية")}
-            </small>
-          </span>
-        </button>
-      </footer>
+
     </>
   );
   const actions = [
@@ -318,12 +327,14 @@ export function Shell({
     [13, t("Track an application|تسجيل طلب"), Calendar],
     [1, t("Discovery|الاكتشاف"), Radio],
   ] as const;
+  const contextualActions = [...actions].sort(([a], [b]) => Number(b === page) - Number(a === page));
   const sections = [
-    ["profile", "My profile|ملفي", User],
+    ["professional", "Professional profile|الملف المهني", User],
     ["settings", "Account settings|إعدادات الحساب", Settings],
     ["security", "Security|الأمان", Shield],
     ["connections", "Connected accounts|الحسابات المرتبطة", Link2],
     ["appearance", "Appearance|المظهر", Palette],
+    ["notifications", "Preferences|التفضيلات", Bell],
   ] as const;
   return (
     <div className={"shell studio " + (pref.collapsed ? "railSmall" : "")}>
@@ -333,21 +344,23 @@ export function Shell({
       <aside>{rail}</aside>
       <main>
         <header>
+          {operationPending && <span className="operation-radar" role="status" aria-label={t("Loading|جارٍ التحميل")}><RadarMark /></span>}
           <button
             className="icon ghost railToggle"
             aria-label={t("Toggle sidebar|تبديل الشريط الجانبي")}
+            aria-expanded={!pref.collapsed}
             onClick={() => prefs({ collapsed: !pref.collapsed })}
           >
             <PanelLeft />
           </button>
           <button
             className="icon ghost mob"
-            aria-label="Menu"
+            aria-label={t("Menu|القائمة")}
             onClick={() => open("drawer")}
           >
             <Menu />
           </button>
-          <div className="crumb">
+          <div className="crumb" aria-label={t("Current page|الصفحة الحالية")}>
             <span>{area}</span>
             <ChevronRight size={14} />
             <b>{title}</b>
@@ -363,7 +376,7 @@ export function Shell({
             >
               <Search />
               <span>{t("Search workspace|بحث في المساحة")}</span>
-              <kbd>Ctrl K</kbd>
+              <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
             </button>
             <button
               className="icon primary shortcuts"
@@ -398,7 +411,7 @@ export function Shell({
               aria-expanded={pop === "theme"}
               onClick={() => toggle("theme")}
             >
-              <Sun />
+              {pref.theme === "dark" ? <Moon /> : pref.theme === "light" ? <Sun /> : <Monitor />}
             </button>
             <button
               className="ghost accountButton"
@@ -431,7 +444,7 @@ export function Shell({
                       <button
                         key={k}
                         onClick={() =>
-                          navigate(10, k === "settings" ? "profile" : k)
+                          k === "professional" ? navigate(5) : navigate(10, k === "settings" ? "profile" : k)
                         }
                       >
                         <Icon />
@@ -442,7 +455,6 @@ export function Shell({
                       onClick={() => {
                         refresh();
                         close();
-                        notify(t("Refreshing…|تحديث"));
                       }}
                     >
                       <RefreshCw />
@@ -501,7 +513,7 @@ export function Shell({
                     </button>
                   ))}
                 {pop === "add" &&
-                  actions.map(([i, k, I]) => (
+                  contextualActions.map(([i, k, I]) => (
                     <button
                       key={k}
                       onClick={() => {
@@ -541,6 +553,7 @@ export function Shell({
             <div className="results">
               {pages.map(
                 (key: string, i: number) =>
+                  (i !== 16 || data.features?.cv === true) &&
                   t(key).toLowerCase().includes(term.toLowerCase()) && (
                     <button key={key} onClick={() => navigate(i)}>
                       <Globe2 />
@@ -573,241 +586,4 @@ export function Shell({
     </div>
   );
 }
-export function Overview({ data: d, t, go, date, run, busy, act }: any) {
-  const m = d.metrics,
-    p = d.personal || {},
-    s = d.system;
-  const stages = [
-    ["Candidate|مرشح", m.candidate, "var(--action)"],
-    ["Review|مراجعة", m.review, "var(--aqua)"],
-    ["Rejected|مستبعد", m.rejected, "var(--muted)"],
-    ["Pending|معلق", m.pending, "var(--faint)"],
-  ];
-  let sum = 0;
-  return (
-    <>
-      <div className="headline">
-        <div>
-          <h1>{t("Overview|نظرة عامة")}</h1>
-          <p>
-            {p.name
-              ? t("Welcome back, |مرحبًا، ") + p.name
-              : t("Your opportunity pipeline|مسار الفرص الخاص بك")}
-          </p>
-        </div>
-        {run}
-      </div>
-      <div className="pulse">
-        {[
-          [3, m.records, "Listings|الفرص"],
-          [3, m.jobs, "Qualified jobs|وظائف مؤهلة"],
-          [4, m.companies, "Hiring companies|شركات توظف"],
-          [2, m.tenders, "Tender buyers|جهات الشراء"],
-        ].map(([i, n, k]) => (
-          <button key={k} onClick={() => go(i)}>
-            <span>
-              {t(k)}
-              <ArrowUpRight />
-            </span>
-            <strong>{n ?? "—"}</strong>
-          </button>
-        ))}
-      </div>
-      {d.intelligence && (
-        <section className="overviewEvidence">
-          <div className="row split">
-            <h2>{t("Discovery and workspace metrics|مؤشرات الاكتشاف ومساحة العمل")}</h2>
-            <small>{t("Updated|آخر تحديث")} · {date(d.intelligence.observed)}</small>
-          </div>
-          <dl>
-            {[
-              ["New directory companies · 7 days|شركات جديدة في الدليل · ٧ أيام",d.intelligence.registry_recent],
-              ["Employers with checked careers sources|جهات توظيف بمصادر وظائف مراجَعة",d.intelligence.verified_employers],
-              ["Listings seen · 7 days|إعلانات مرصودة · ٧ أيام",d.intelligence.active],
-              ["Your qualified matches|الفرص المؤهلة لملفك",m.jobs],
-              ["Your matches in review|فرصك قيد المراجعة",m.review],
-              ["Published contact addresses|عناوين تواصل منشورة",d.intelligence.published_contacts],
-              ["Verified mailboxes|صناديق بريد متحقق منها",d.intelligence.verified_mailboxes],
-              ["Resume versions|نسخ السير الذاتية",d.intelligence.resumes],
-              ["Outreach drafts|مسودات التواصل",d.intelligence.outreach_drafts],
-              ["Sent, reported by you|رسائل أبلغت بإرسالها",d.intelligence.reported_sent],
-              ["Provider-confirmed sends|إرسال مؤكد من مزود البريد",null],
-              ["Replies you logged|الردود التي سجلتها",p.received],
-              ["AI successes · 24 hours|طلبات ذكاء اصطناعي ناجحة · ٢٤ ساعة",d.intelligence.ai_success],
-              ["AI errors · 24 hours|أخطاء الذكاء الاصطناعي · ٢٤ ساعة",s.errors],
-              ["Your remaining AI calls · 24 hours|طلبات الذكاء الاصطناعي المتبقية لك · ٢٤ ساعة",Math.max(0,(d.features?.aiLimit??0)-(s.calls??0))],
-              ["Shared AI reservations left · UTC day|الحجوزات المشتركة المتبقية · يوم UTC",Math.max(0,12-(d.intelligence.reserved??0))],
-            ].map(([label,value])=>(
-              <div key={String(label)}>
-                <dt>{t(label)}</dt>
-                <dd>{value ?? t("Unavailable|غير متاح")}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>{d.intelligence.discovery_updated
-            ? t("Last source run|آخر تشغيل للمصادر")+" · "+date(d.intelligence.discovery_updated)
-            : t("No source run has been recorded yet.|لم يُسجل تشغيل للمصادر بعد.")}</p>
-        </section>
-      )}
-      <div className="overviewGrid">
-        <section className="pipeline">
-          <div className="row split">
-            <h2>{t("Profile matching|مطابقة الملف")}</h2>
-            <button className="ghost" onClick={() => go(5)}>
-              {t("Review profile|مراجعة الملف")}
-              <ArrowUpRight />
-            </button>
-          </div>
-          <div className="distribution">
-            <div className="matchRing">
-              <svg viewBox="0 0 120 120" aria-hidden="true">
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="51"
-                  fill="none"
-                  stroke="var(--line)"
-                  strokeWidth="11"
-                />
-                {stages.map(([k, n, c]) => {
-                  const width = (100 * (n || 0)) / (m.records || 1),
-                    pos = sum;
-                  sum += width;
-                  return (
-                    <circle
-                      key={k}
-                      cx="60"
-                      cy="60"
-                      r="51"
-                      transform="rotate(-90 60 60)"
-                      fill="none"
-                      stroke={c}
-                      strokeWidth="11"
-                      pathLength="100"
-                      strokeDasharray={Math.max(0, width - 0.5) + " 100"}
-                      strokeDashoffset={-pos}
-                    />
-                  );
-                })}
-              </svg>
-              <div>
-                <strong>
-                  {m.records
-                    ? Math.round(
-                        (100 * (m.records - (m.pending || 0))) / m.records,
-                      ) + "%"
-                    : "—"}
-                </strong>
-                <small>{t("Scored|تم تقييمها")}</small>
-              </div>
-            </div>
-            <div>
-              {stages.map(([k, n, c]) => (
-                <div key={k}>
-                  <i style={{ background: c }} />
-                  {t(k)}
-                  <b>{n ?? "—"}</b>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="row split footnote">
-            <span>
-              {t("Evidence coverage|تغطية الأدلة")}{" "}
-              <bdi dir="ltr">
-                {m.documented ?? 0} / {m.records ?? 0}
-              </bdi>
-            </span>
-            {!!m.pending && (
-              <button disabled={busy} onClick={() => act("batch", {})}>
-                {t("Score next batch|تقييم الدفعة التالية")}
-              </button>
-            )}
-          </div>
-        </section>
-        <section>
-          <div className="row split">
-            <h2>{t("Discovery activity|نشاط الاكتشاف")}</h2>
-            <button className="ghost" onClick={() => go(9)}>
-              {t("View runs|المهام")}
-              <ArrowUpRight />
-            </button>
-          </div>
-          {!d.queue.length && (
-            <p>
-              {t(
-                "Queue discovery to start matching your profile.|ابدأ الاكتشاف لمطابقة ملفك.",
-              )}
-            </p>
-          )}
-          {d.queue.slice(0, 4).map((j: any) => (
-            <div className="runLine" key={j.id}>
-              <Radio />
-              <div>
-                <b>
-                  {j.board === "Profile matching"
-                    ? t("Profile matching|مطابقة الملف")
-                    : j.board}
-                </b>
-                <small>{date(j.slot)}</small>
-              </div>
-              <mark>
-                {t(
-                  (
-                    {
-                      complete: "Complete|مكتمل",
-                      failed: "Failed|فشل",
-                      running: "Running|قيد التشغيل",
-                      queued: "Queued|بالانتظار",
-                      paused: "Paused|متوقف",
-                      cancelled: "Cancelled|ملغى",
-                    } as any
-                  )[j.state] || j.state,
-                )}
-              </mark>
-            </div>
-          ))}
-          <div className="usage">
-            {[
-              [s.calls, d.features?.aiLimit, "AI calls|طلبات الذكاء"],
-              [
-                s.slots,
-                d.features?.discoveryLimit,
-                "Discovery runs|مهام الاكتشاف",
-              ],
-            ].map(([n, max, k]) => (
-              <label key={k}>
-                {t(k)} · {n} / {max}
-                <progress max={max || 1} value={n || 0} />
-              </label>
-            ))}
-          </div>
-        </section>
-      </div>
-      <section>
-        <h2>{t("Workspace activity|نشاط مساحة العمل")}</h2>
-        <div className="ledger">
-          {[
-            ["startups", "Startups|شركات ناشئة", 11],
-            ["saved", "Saved companies|شركات محفوظة", 7],
-            ["cvs", "CV versions|السير الذاتية", 5],
-            ["projects", "Projects|المشاريع", 6],
-            ["drafts", "Drafts|المسودات", 12],
-            ["sent", "Sent emails logged|رسائل مرسلة", 12],
-            ["received", "Replies logged|ردود مسجلة", 14],
-            ["replies", "Replied in CRM|ردود العملاء", 7],
-            ["applications", "Applications|طلبات", 13],
-            ["upcoming", "Upcoming follow-ups|متابعات قادمة", 7],
-            ["due", "Due now|مستحقة الآن", 7],
-            ["leads", "Qualified leads|عملاء مؤهلون", 2],
-          ].map(([k, v, i]) => (
-            <button key={k} onClick={() => go(i)}>
-              {t(v)}
-              <b>{p[k] ?? m[k] ?? "—"}</b>
-            </button>
-          ))}
-        </div>
-      </section>
-    </>
-  );
-}
+export { Overview, WorkspaceMetrics } from "./Overview";

@@ -21,7 +21,7 @@
   --accent: var(--action);
   --soft: color-mix(in srgb, var(--action) 9%, var(--paper));
   font:
-    14px/1.55 "Manrope Variable",
+    14px/1.55 "Plus Jakarta Sans",
     "IBM Plex Sans Arabic",
     sans-serif;
   font-variant-numeric: tabular-nums;
@@ -38,20 +38,6 @@
   --amber: #ffb784;
   --error: #ff99a5;
   --faint: #536887;
-}
-:root[data-accent="teal"] {
-  --action: #08786c;
-  --primary: #08786c;
-}
-:root.dark[data-accent="teal"] {
-  --action: #68decb;
-}
-:root[data-accent="violet"] {
-  --action: #6642c6;
-  --primary: #6642c6;
-}
-:root.dark[data-accent="violet"] {
-  --action: #c6adff;
 }
 :root[data-density="compact"] {
   --height: 33px;
@@ -89,8 +75,7 @@ button {
 }
 button svg,
 .studio nav svg,
-.line svg,
-.runLine svg {
+.line svg {
   width: 18px;
   height: 18px;
   flex: none;
@@ -205,7 +190,6 @@ form,
   margin-top: 8px;
 }
 .studio .line,
-.runLine,
 .cardFoot,
 .switch {
   display: flex;
@@ -366,8 +350,7 @@ summary {
   color: var(--ink);
 }
 .studio :is(nav, footer) button[aria-current],
-.segment button[aria-pressed="true"],
-.swatches button[aria-pressed="true"] {
+.segment button[aria-pressed="true"] {
   color: var(--action);
   background: var(--soft);
   font-weight: 750;
@@ -382,8 +365,8 @@ summary {
   font-weight: 750;
 }
 .studio footer {
-  padding: 10px 4px;
-  border-top: 1px solid var(--line);
+  flex: none;
+  padding: 0 0 max(4px, env(safe-area-inset-bottom));
 }
 .studio footer .identity {
   padding: 10px 6px;
@@ -441,11 +424,7 @@ summary {
 .headline,
 .filters,
 .segment,
-.usage,
-.ledger button,
-.pulse span,
-.distribution,
-.distribution > div + div > div {
+.usage {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -570,8 +549,6 @@ body:has(dialog[open]) {
 }
 .split,
 .headline,
-.ledger button,
-.pulse span,
 .cardFoot,
 .switch {
   justify-content: space-between;
@@ -586,35 +563,11 @@ body:has(dialog[open]) {
 .headline p {
   margin: 0;
 }
-.pulse,
-.overviewGrid,
-.ledger,
 .projects {
   display: grid;
   gap: 18px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.pulse {
-  gap: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--panel);
-  overflow: hidden;
-  background: var(--paper);
-}
-.pulse button,
-.studio .ledger button {
-  display: block;
-  text-align: start;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  padding: 20px var(--pad);
-  color: var(--muted);
-}
-.pulse button + button {
-  border-inline-start: 1px solid var(--line);
-}
-.pulse strong,
 .stats strong {
   display: block;
   font-size: 30px;
@@ -623,78 +576,12 @@ body:has(dialog[open]) {
   color: var(--ink);
   font-weight: 720;
 }
-.pulse button:hover,
-.studio .ledger button:hover {
-  background: var(--soft);
-  color: var(--action);
-}
-.overviewGrid {
-  grid-template-columns: 1.1fr 1fr;
-  margin-top: 18px;
-}
-.overviewGrid section {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-}
-.distribution {
-  gap: 9%;
-  padding: 20px 0;
-  flex: 1;
-}
-.distribution > div + div {
-  flex: 1;
-}
-.distribution > div + div > div {
-  font-size: 13px;
-  padding: 7px 0;
-  color: var(--muted);
-}
-.distribution b {
-  margin-inline-start: auto;
-  color: var(--ink);
-}
-.distribution i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-.matchRing {
-  width: 42%;
-  max-width: 192px;
-  position: relative;
-  flex: none;
-}
-.matchRing div {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  align-content: center;
-  text-align: center;
-}
-.matchRing strong {
-  font-size: clamp(22px, 2vw, 32px);
-  letter-spacing: -0.05em;
-}
 .footnote,
 .usage {
   margin-top: auto;
   border-top: 1px solid var(--line);
   padding-top: 16px;
   font-size: 12px;
-}
-.runLine div {
-  flex: 1;
-}
-.runLine small {
-  display: block;
-  margin-top: 3px;
-}
-.runLine svg {
-  color: var(--action);
-}
-.runLine {
-  border: 0;
 }
 .usage {
   gap: 20px;
@@ -718,18 +605,6 @@ progress::-webkit-progress-bar {
 }
 progress::-webkit-progress-value {
   background: var(--action);
-}
-.ledger {
-  gap: 0 24px;
-}
-.studio .ledger button {
-  display: flex;
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-}
-.ledger b {
-  color: var(--ink);
-  font-size: 15px;
 }
 .accountLayout {
   display: grid;
@@ -776,21 +651,6 @@ progress::-webkit-progress-value {
   width: 20px;
   height: 20px;
   flex: none;
-}
-.swatches {
-  margin-block: 16px;
-}
-.swatches i {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #2254ce;
-}
-.swatches .teal {
-  background: #08786c;
-}
-.swatches .violet {
-  background: #6642c6;
 }
 .filters {
   gap: 12px;
@@ -951,9 +811,6 @@ progress::-webkit-progress-value {
   border-radius: 8px;
   box-shadow: var(--shadow);
 }
-.matchRing svg {
-  animation: arrive 0.4s ease-out;
-}
 .studio .skeleton {
   background: var(--line);
   border-radius: 8px;
@@ -981,18 +838,6 @@ progress::-webkit-progress-value {
   .lookup :is(span, kbd),
   .locale span {
     display: none;
-  }
-  .overviewGrid {
-    grid-template-columns: 1fr;
-  }
-  .distribution {
-    justify-content: center;
-  }
-  .distribution > div + div {
-    max-width: 340px;
-  }
-  .ledger {
-    grid-template-columns: 1fr 1fr;
   }
   .accountLayout {
     grid-template-columns: 1fr;
@@ -1065,33 +910,11 @@ progress::-webkit-progress-value {
   .accountButton svg {
     display: none;
   }
-  .pulse {
-    grid-template-columns: 1fr 1fr;
-  }
-  .pulse button:nth-child(3) {
-    border-inline-start: none;
-  }
-  .pulse button:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
-  }
-  .pulse button {
-    padding: 14px;
-    font-size: 12px;
-  }
   .fields {
     grid-template-columns: 1fr;
   }
   .headline {
     gap: 14px;
-  }
-  .distribution {
-    gap: 6%;
-  }
-  .studio .ledger button {
-    font-size: 12px;
-  }
-  .ledger {
-    gap: 0 14px;
   }
   .filters select {
     flex: 1;
@@ -1141,18 +964,6 @@ progress::-webkit-progress-value {
   .accountButton {
     width: 40px;
   }
-  .distribution {
-    gap: 12px;
-  }
-  .matchRing {
-    width: 39%;
-  }
-  .pulse svg {
-    display: none;
-  }
-  .ledger {
-    grid-template-columns: 1fr;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -1172,12 +983,6 @@ progress::-webkit-progress-value {
 }
 .crumb span {
   color: var(--muted);
-}
-.runLine {
-  border-bottom: 1px solid var(--line);
-}
-.runLine:last-of-type {
-  border: 0;
 }
 .studio .accountBody .upload input::file-selector-button {
   color: var(--action);
@@ -1254,12 +1059,6 @@ progress::-webkit-progress-value {
   display: grid;
   gap: 10px;
 }
-.studio .runLine + .usage {
-  border: 0;
-}
-.studio .runLine:has(+ .usage) {
-  border-bottom: none;
-}
 .studio .toast {
   padding: 12px 18px;
   pointer-events: none;
@@ -1291,11 +1090,6 @@ progress::-webkit-progress-value {
   }
   .studio nav small {
     margin-top: 12px;
-  }
-}
-@media (min-width: 1241px) {
-  .studio .overviewGrid .runLine {
-    padding-block: 20px;
   }
 }
 @media (min-width: 701px) and (max-width: 900px) {
@@ -1351,24 +1145,4 @@ progress::-webkit-progress-value {
       overlay 150ms allow-discrete;
     opacity: 1;
   }
-}
-.overviewEvidence dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: 12px;
-  margin: 16px 0;
-}
-.overviewEvidence dl > div {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px;
-  min-inline-size: 0;
-}
-.overviewEvidence dt {
-  color: var(--muted);
-}
-.overviewEvidence dd {
-  margin: 4px 0 0;
-  font-size: 1.35rem;
-  font-variant-numeric: tabular-nums;
 }

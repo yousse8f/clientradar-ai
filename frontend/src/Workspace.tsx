@@ -1,28 +1,33 @@
+import { trackOperation } from "./operationPending";
 import { Access, Onboard, Notebook } from "./Access";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
-  LayoutDashboard,
   Radio,
-  Users,
-  Briefcase,
-  Building,
-  FileText,
-  Layers,
-  Calendar,
-  ChartColumn,
-  Activity,
-  Settings,
-  Rocket,
-  Send,
-  ClipboardList,
   Inbox,
-  Radar,
   ArrowUpRight,
+  PanelsTopLeft,
+  ScanSearch,
+  ContactRound,
+  BriefcaseBusiness,
+  Building2,
+  FileUser,
+  GalleryVerticalEnd,
+  CalendarCheck2,
+  ChartNoAxesCombined,
+  Workflow,
+  Settings2,
+  Telescope,
+  MailPlus,
+  ListChecks,
+  LifeBuoy,
+  NotebookPen,
+
 } from "lucide-react";
 import { Professional } from "./Professional";
 import { skills } from "../../edge/src/match";
 import "./workspace.css";
-import { Shell, Overview, useAppearance } from "./Studio";
+import { DelayedRadar, Shell, Overview, WorkspaceMetrics, useAppearance } from "./Studio";
+import type { ActivityKind, SessionActivity } from "./Overview";
 import { Projects } from "./Projects";
 import { Account } from "./Account";
 import { MasterCV } from "./MasterCV";
@@ -31,14 +36,14 @@ import { OutreachWorkspace } from "./OutreachWorkspace";
 import { WorkspaceHelp } from "./WorkspaceHelp";
 import { CompanyDirectory } from "./CompanyDirectory";
 import { ResumeStudio } from "./ResumeStudio";
-import { Support } from "./Support";
+
 const pages = [
   "Overview|نظرة عامة",
   "AI Discovery|الاكتشاف الذكي",
   "Potential Clients|عملاء محتملون",
   "Jobs & contracts|وظائف وعقود",
   "Companies|الشركات وجهات الاتصال",
-  "CV & assessment|السيرة والملف المهني",
+  "Professional profile|الملف المهني",
   "Portfolio|المشاريع",
   "CRM & Follow-ups|العلاقات والمتابعة",
   "Reports|التقارير",
@@ -49,24 +54,26 @@ const pages = [
   "Applications|الطلبات",
   "Inbox & replies|الوارد والردود",
   "Support|الدعم",
+  "Resume Studio|استوديو السيرة الذاتية",
 ];
 const icons = [
-  LayoutDashboard,
-  Radio,
-  Users,
-  Briefcase,
-  Building,
-  FileText,
-  Layers,
-  Calendar,
-  ChartColumn,
-  Activity,
-  Settings,
-  Rocket,
-  Send,
-  ClipboardList,
+  PanelsTopLeft,
+  ScanSearch,
+  ContactRound,
+  BriefcaseBusiness,
+  Building2,
+  FileUser,
+  GalleryVerticalEnd,
+  CalendarCheck2,
+  ChartNoAxesCombined,
+  Workflow,
+  Settings2,
+  Telescope,
+  MailPlus,
+  ListChecks,
   Inbox,
-  Inbox,
+  LifeBuoy,
+  NotebookPen,
 ];
 const views = [
   "",
@@ -135,7 +142,11 @@ function link(url: string, title: string) {
     title
   );
 }
-async function api(route: string, body?: any) {
+function api(route: string, body?: any, signal?: AbortSignal) {
+  const result = request(route, body, signal);
+  return body === undefined ? result : trackOperation(result);
+}
+async function request(route: string, body?: any, signal?: AbortSignal) {
   if (route === "cv") return (await import("./cv")).extract(body);
   if (route === "capabilities")
     return skills(
@@ -148,8 +159,9 @@ async function api(route: string, body?: any) {
           method: "POST",
           headers: { "X-Radar": "1", "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal,
         }
-      : { cache: "no-store" },
+      : { cache: "no-store", signal },
   );
   if (!r.ok) throw Error(String(r.status));
   return r.json();
@@ -183,6 +195,18 @@ function csv(rows: any[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 export function Workspace() {
+  const [activity, setActivity] = useState<SessionActivity[]>([]);
+  const session = useRef(0);
+  const epoch = session.current;
+  function recordActivity(kind: ActivityKind) {
+    if (epoch !== session.current) return;
+    const event = { kind, id: crypto.randomUUID(), at: new Date().toISOString() };
+    setActivity((previous) => [event, ...previous].slice(0, 8));
+  }
+  function clearActivity() {
+    session.current++;
+    setActivity([]);
+  }
   const [ar, language] = useState(localStorage.lang === "ar"),
     [page, tab] = useState(location.hash === "#connections" ? 10 : 0),
     [section, settings] = useState(
@@ -209,8 +233,11 @@ export function Workspace() {
           timeZone: data?.preferences?.timezone || undefined,
         })
       : "—";
-  const go = (i: number, arg = "") => {
+  const userNavigation = useRef(false);
+  const go = (i: number, arg = "", decision = "") => {
+    userNavigation.current = true;
     window.scrollTo(0, 0);
+    if (i === 15) { i = 10; arg = "support"; }
     if (i === 10 && arg) settings(arg);
     if (location.hash === "#connections") history.replaceState(null, "", "/");
     tab(i);
@@ -218,7 +245,7 @@ export function Workspace() {
     findNote(i === 7 ? arg : "");
     search(i === 7 || i === 10 ? "" : arg);
     move(0);
-    filter("");
+    filter(decision);
     choose("");
     say("");
     warn("");
@@ -228,21 +255,24 @@ export function Workspace() {
     document.documentElement.dir = ar ? "rtl" : "ltr";
     document.documentElement.lang = localStorage.lang = ar ? "ar" : "en";
   }, [ar]);
-  const lang = () => language(!ar);
+  const lang = () => {
+    language(!ar);
+    if (data?.personal?.onboarded) void prefs({ language: ar ? "en" : "ar" });
+  };
   useAppearance(data?.preferences);
   async function prefs(changes: any) {
     const before = data.preferences || {};
     set((d: any) => ({ ...d, preferences: { ...before, ...changes } }));
     try {
       await api("account/preferences", changes);
-      say(t("Saved|تم الحفظ"));
       if (changes.aiMode || changes.frequency) refresh();
     } catch (e) {
       set((d: any) => ({ ...d, preferences: before }));
+      if (changes.language) language(ar);
       failure(e);
     }
   }
-  const view = subset || views[page];
+  const view = subset || (page === 16 ? "jobs" : views[page]);
   const path = [5, 6, 10].includes(page)
     ? "profile"
     : page === 8
@@ -263,6 +293,7 @@ export function Workspace() {
   const failure = (e: any) => {
     const code = e.message;
     if (code === "401") {
+      clearActivity();
       if (data) expire(true);
       set(null);
       list(undefined);
@@ -287,11 +318,15 @@ export function Workspace() {
     const timer = setTimeout(
       async () => {
         try {
-          const [summary, content] = await Promise.all([
+          const loading = Promise.all([
             api("summary"),
             path ? api(path) : null,
           ]);
+          const navigation = userNavigation.current;
+          userNavigation.current = false;
+          const [summary, content] = await (navigation ? trackOperation(loading) : loading);
           if (active) {
+            if (summary.preferences?.language) language(summary.preferences.language === "ar");
             set(summary);
             list(content);
             warn("");
@@ -321,13 +356,14 @@ export function Workspace() {
         return;
       }
       if (route === "auth/logout") {
+        clearActivity();
         set(null);
         list(undefined);
         expire(false);
         history.replaceState(null, "", "/");
         go(0);
       } else {
-        say(route === "run" ? t("Discovery queued.|تمت جدولة الاكتشاف.") : t("Saved|تم الحفظ"));
+        if (route === "run") say(t("Discovery queued.|تمت جدولة الاكتشاف."));
         refresh();
       }
     } catch (e) {
@@ -371,7 +407,7 @@ export function Workspace() {
             <button onClick={refresh}>{t("Retry|إعادة المحاولة")}</button>
           </>
         ) : (
-          <Radar className="spin" size={42} />
+          <DelayedRadar label={t("Loading|جارٍ التحميل")} />
         )}
       </main>
     );
@@ -447,9 +483,8 @@ export function Workspace() {
         api,
         act,
         lang,
-        refresh,
+        refresh: () => { userNavigation.current = true; refresh(); },
         prefs,
-        notify: say,
         settings,
       }}
     >
@@ -457,9 +492,9 @@ export function Workspace() {
         {data.features?.announcement && (
           <blockquote>{data.features.announcement}</blockquote>
         )}
-        {![0, 6].includes(page) && <h1>{t(pages[page])}</h1>}
+        {![0, 6].includes(page) && <div className="workspace-page-heading"><h1>{t(pages[page])}</h1></div>}
         {page === 5 && rows && (
-          <section>
+          <section className="profile-evidence-summary">
             <h2>{t("Professional assessment|التقييم المهني")}</h2>
             <p>
               {t(
@@ -473,6 +508,7 @@ export function Workspace() {
             </div>
           </section>
         )}
+        {page === 12 && data.features?.remote === true && <OutreachWorkspace api={api} ar={ar} t={t} onActivity={recordActivity} />}
         {[7, 12, 13, 14].includes(page) && (
           <Notebook
             key={noteSearch}
@@ -484,13 +520,18 @@ export function Workspace() {
           />
         )}
         {alert}
-        {page === 0 && <Overview {...{ data, t, go, date, run, busy, act }} />}
+        {page === 0 && <Overview {...{ data, t, go, date, run, busy, act, api, activity }} />}
+        {page === 9 && <WorkspaceMetrics {...{ data, t, date }} />}
+        {page === 16 && <p className="page-intro">{t("Choose an opportunity to tailor and approve a resume from confirmed professional evidence.|اختر فرصة لتخصيص سيرة ذاتية من أدلتك المهنية المؤكدة واعتمادها.")}</p>}
         {page === 11 && data.features?.startup === true && <CompanyDirectory api={api} t={t} />}
-        {page === 15 && <Support api={api} t={t} email={data.supportEmail} go={go} />}
-        {page === 12 && data.features?.remote === true && <OutreachWorkspace api={api} ar={ar} t={t}/>}
+
         {[1, 9].includes(page) && (
           <>
-            <section>
+            <section className="discovery-controls">
+              <div>
+              <h2>{t("Discovery schedule|جدول الاكتشاف")}</h2>
+              <p>{t(data.tenant ? "Refresh matching against available public listings using your workspace profile.|حدّث مطابقة الإعلانات العامة المتاحة باستخدام ملف مساحة عملك." : "Queue a scan of the enabled public discovery sources.|اطلب فحص مصادر الاكتشاف العامة المفعّلة.")}</p>
+              </div>
               <div className="row">
                 {run}
                 <button
@@ -512,26 +553,17 @@ export function Workspace() {
                   ? date(next.toISOString())
                   : "—"}
               </p>
-              <p>
-                {t("Worker heartbeat|آخر تشغيل")} · {date(s.heartbeat)}
-              </p>
-              <p>
-                {t(
-                  data.tenant
-                    ? "Each run scores up to six public listings against your profile.|تقيّم كل دفعة حتى ست فرص عامة حسب ملفك."
-                    : "Hourly queue processing • up to 3 additions per company per day|معالجة كل ساعة وحتى ٣ إضافات للشركة يومياً",
-                )}
-              </p>
+              {page === 9 && <p>{t("Worker heartbeat|آخر تشغيل")} · {date(s.heartbeat)}</p>}
             </section>
-            {stats([
+            {page === 9 && stats([
               [
                 "AI calls / 24h|طلبات الذكاء",
-                s.calls + " / " + (data.features?.aiLimit ?? 12),
+                s.calls == null || data.features?.aiLimit == null ? "—" : s.calls + " / " + data.features.aiLimit,
               ],
               ["Reported tokens|الرموز المسجلة", s.tokens],
               [
                 "Intake / 24h|مهام اليوم",
-                s.slots + " / " + (data.features?.discoveryLimit ?? 24),
+                s.slots == null || data.features?.discoveryLimit == null ? "—" : s.slots + " / " + data.features.discoveryLimit,
               ],
               [
                 "Duplicates / 24h|نسبة التكرار",
@@ -542,7 +574,7 @@ export function Workspace() {
               ["Provider remaining|المتبقي لدى المزود", s.remaining],
             ])}
             <section>
-              {s.failure && (
+              {page === 9 && s.failure && (
                 <p role="alert">
                   {t("Last AI error|آخر خطأ")} · {s.failure}
                 </p>
@@ -554,18 +586,20 @@ export function Workspace() {
               {!queue.length && t("Queue empty|لا توجد مهام")}
               {queue.map((j: any) => (
                 <div className="line" key={j.id}>
-                  <b>{j.board}</b> <mark>{tr(j.state)}</mark>
+                  <b>{j.board === "Profile matching" ? t("Profile matching|مطابقة الملف") : j.board}</b> <mark>{tr(j.state)}</mark>
                   <small>
                     {date(j.slot)} · {j.attempt}/3
                   </small>
                   {j.result?.error && <span>{j.result.error}</span>}
-                  {j.result && !j.result.error && (
+                  {j.result && !j.result.error && (j.board === "Profile matching" ? (
+                    <span>{j.result.received} {t("listings evaluated|إعلانًا تم تقييمه")}</span>
+                  ) : (
                     <span>
                       {j.result.received} {t("received|مستلمة")} ·{" "}
                       {j.result.added} {t("new|جديدة")} · {j.result.duplicates}{" "}
                       / {j.result.eligible ?? "?"} {t("duplicates|مكررة")}
                     </span>
-                  )}
+                  ))}
                   {["queued", "running", "paused", "failed"].includes(
                     j.state,
                   ) && (
@@ -602,12 +636,10 @@ export function Workspace() {
                 </div>
               ))}
             </section>
-            <section>
-              <h2>Greenhouse</h2>
+            <section className="source-register">
+              <h2>{t("Public discovery sources|مصادر الاكتشاف العامة")}</h2>
               {sources.map((x: any) => (
-                <p key={x.board}>
-                  {x.board} · {date(x.checked)}
-                </p>
+                <div className="line" key={(x.kind || "") + x.board}><bdi>{x.board}</bdi>{x.kind && <mark>{x.kind}</mark>}<small>{date(x.checked)}</small>{page === 9 && x.last_failure && <small>{x.last_failure}</small>}</div>
               ))}
             </section>
           </>
@@ -630,9 +662,7 @@ export function Workspace() {
             {...{ api, t, refresh }}
           />
         )}
-        {path && !rows && (
-          <p className="skeleton">{t("Loading…|جار التحميل")}</p>
-        )}
+        {page === 5 && data.features?.cv === true && <MasterCV api={api} ar={ar} t={t} />}
         {page === 5 && rows && (
           <Professional
             key={page}
@@ -644,7 +674,6 @@ export function Workspace() {
             reload={refresh}
           />
         )}
-        {page === 5 && data.features?.cv === true && <MasterCV api={api} ar={ar} t={t} />}
         {page === 8 && rows && (
           <section>
             <div className="row">
@@ -716,7 +745,7 @@ export function Workspace() {
         )}
         {view && (
           <>
-            <div className="row my-4">
+            <div className="row my-4 record-toolbar">
               <input
                 type="search"
                 aria-label={t("Search records|بحث في السجلات")}
@@ -822,7 +851,12 @@ export function Workspace() {
             )}
             {Array.isArray(rows) &&
               rows.slice(0, 12).map((x: any) =>
-                view === "tenders" || view === "tracked" ? (
+                page === 16 ? (
+                  <section className="resume-listing" key={x.id}>
+                    <div><h2><bdi>{x.title}</bdi></h2><p><bdi>{x.name}</bdi>{x.location && <> · <bdi>{x.location}</bdi></>}</p></div>
+                    {data.features?.cv === true && <ResumeStudio opportunity={x.id} api={api} t={t} ar={ar} onActivity={recordActivity} />}
+                  </section>
+                ) : view === "tenders" || view === "tracked" ? (
                   <section key={x.id}>
                     <div className="row">
                       <mark>{x.country || "—"}</mark>
@@ -885,18 +919,17 @@ export function Workspace() {
                     </p>
                   </section>
                 ) : view === "prospects" || page === 4 ? (
-                  <section key={x.id}>
-                    <h2>{link(x.website, x.name)}</h2>
-                    <p>
-                      {x.country || "—"} · {x.industry || "—"} ·{" "}
-                      {date(x.collected || x.checked)}
-                    </p>
+                  <section className="company-record" key={x.id}>
+                    <div className="record-heading">
+                      <span className="company-initial" aria-hidden="true">{x.name?.slice(0, 2).toUpperCase()}</span>
+                      <div><h2>{link(x.website, x.name)}</h2><p><bdi>{x.country || "—"}</bdi> · <bdi>{x.industry || "—"}</bdi> · {date(x.collected || x.checked)}</p></div>
+                    </div>
                     <p>
                       {x.description ||
                         t("No attributed description|لا يوجد وصف موثق")}
                     </p>
                     {x.source && link(x.source, t("Source|المصدر"))}
-                    {x.listings?.map((j: any) => (
+                    {(!!x.listings?.length || !!x.channels?.length) && <details className="record-detail"><summary>{t("Listings and contact evidence|الإعلانات وأدلة التواصل")}</summary>{x.listings?.map((j: any) => (
                       <div key={j.url}>
                         {link(j.url, j.title)}
                         {j.excerpt && <blockquote dir="auto">{j.excerpt}</blockquote>}
@@ -919,21 +952,15 @@ export function Workspace() {
                         )}{" "}
                         · {c.status} · {date(c.checked)}
                       </div>
-                    ))}
+                    ))}</details>}
                   </section>
                 ) : (
-                  <section key={x.id}>
-                    <div className="row">
-                      <mark>{tr(x.decision)}</mark>
-                      <b>{x.name}</b>
-                      <small>
-                        {tr(x.fit?.kind || x.category)} · {x.location} ·{" "}
-                        {date(x.seen)}
-                      </small>
+                  <section className="opportunity-record" key={x.id}>
+                    <div className="record-heading">
+                      <span className="company-initial" aria-hidden="true">{x.name?.slice(0, 2).toUpperCase()}</span>
+                      <div><h2>{link(x.url, x.title)}</h2><p><bdi>{x.name}</bdi> · {tr(x.fit?.kind || x.category)} · <bdi>{x.location}</bdi> · {date(x.seen)}</p></div>
+                      <div className="record-score"><mark data-status={x.fit?.eligibility}>{tr(x.decision)}</mark>{x.fit?.score != null && <small>{x.fit.score}/100</small>}</div>
                     </div>
-                    <h2>
-                      {link(x.url, x.title)} · {x.fit?.score ?? "—"}
-                    </h2>
                     {x.fit && (
                       <>
                         {x.fit.eligibility && x.fit.points && (
@@ -979,7 +1006,7 @@ export function Workspace() {
                     {x.decision === "Candidate" && x.fit?.eligibility === "pass" && (
                       <OutreachDraft key={x.id} opportunity={x} api={api} t={t} ar={ar} />
                     )}
-                    {page === 3 && data.features?.cv === true && <ResumeStudio opportunity={x.id} api={api} t={t} ar={ar} />}
+                    {page === 3 && data.features?.cv === true && <ResumeStudio opportunity={x.id} api={api} t={t} ar={ar} onActivity={recordActivity} />}
                     <details>
                       <summary>
                         {tr(x.status)} ·{" "}
@@ -1054,7 +1081,7 @@ export function Workspace() {
           </>
         )}
       </article>
-      {data.features?.cv === true && <WorkspaceHelp api={api} ar={ar} t={t} go={go} supportEmail={data.supportEmail} />}
+      <WorkspaceHelp api={api} ar={ar} t={t} go={go} supportEmail={data.supportEmail} onActivity={recordActivity} />
     </Shell>
   );
 }

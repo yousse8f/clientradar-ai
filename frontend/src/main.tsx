@@ -153,11 +153,7 @@ export function App() {
           page(1);
           await load(1);
         } else await load();
-        tell(
-          path.startsWith("run")
-            ? t("Discovery requested", "تم طلب البحث")
-            : t("Saved", "تم الحفظ"),
-        );
+        if (path.startsWith("run")) tell(t("Discovery requested", "تم طلب البحث"));
       }
     } catch (e) {
       tell(String(e));

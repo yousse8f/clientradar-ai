@@ -484,7 +484,3 @@ button:active {
   color: var(--ink);
   background: var(--paper);
 }
-
-.v3:has(.workspace-help) article {
-  padding-block-end: 72px;
-}

@@ -62,7 +62,7 @@ export function CompanyDirectory({
     };
   }, [api, region]);
   return (
-    <section>
+    <section className="company-directory">
       <h2>{t("Company discovery|اكتشاف الشركات")}</h2>
       <p>
         {t(
@@ -92,7 +92,7 @@ export function CompanyDirectory({
       )}
       {data && (
         <>
-          <dl className="row">
+          <dl className="directory-coverage">
             {data.coverage.map((item) => (
               <div key={item.region}>
                 <dt>{t(regions[item.region] || item.region)}</dt>
@@ -127,6 +127,8 @@ export function CompanyDirectory({
           <div className="researchCards">
             {data.companies.map((company) => (
               <section key={company.entity}>
+                <span className="company-initial" aria-hidden="true">{company.name.slice(0, 2).toUpperCase()}</span>
+                <div className="company-directory-details">
                 <h3>
                   <a
                     dir="auto"
@@ -176,6 +178,7 @@ export function CompanyDirectory({
                 <a href={company.source} target="_blank" rel="noreferrer">
                   {t("Source record|سجل المصدر")}
                 </a>
+                </div>
               </section>
             ))}
           </div>

@@ -1,5 +1,7 @@
 # ClientRadar interface
 
+The current local redesign is specified in [ClientRadar AI design system](docs/design-review/DESIGN_SYSTEM.md). The notes below describe the production baseline used for comparison.
+
 ClientRadar helps independent professionals evaluate international work using evidence from their own projects. The signature is a globe with plotted routes at sign-in and a circular view of matching decisions inside the workspace. The overview leads with the distribution of real outcomes and the next decision. The old full-width banner and repeated metric boxes obscured that decision.
 
 ```

@@ -9,6 +9,7 @@ const email = z.email().max(254);
 const confirm = z.literal("CONFIRM");
 const preferences = z
   .strictObject({
+    language: z.enum(["ar", "en"]),
     theme: z.enum(["light", "dark", "system"]),
     accent: z.enum(["blue", "teal", "violet"]),
     density: z.enum(["comfortable", "compact"]),

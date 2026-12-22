@@ -3,7 +3,7 @@ type Props = {
   api: (route: string, body?: any) => Promise<any>;
   t: (copy: string) => string;
   email?: string;
-  go: (index: number) => void;
+  go: (index: number, section?: string) => void;
 };
 export function Support({ api, t, email, go }: Props) {
   const [status, show] = useState("");
@@ -18,7 +18,7 @@ export function Support({ api, t, email, go }: Props) {
     );
   }, []);
   return (
-    <>
+    <div className="support-layout">
       <section>
         <h2>{t("Getting started|البدء")}</h2>
         <p>
@@ -64,11 +64,11 @@ export function Support({ api, t, email, go }: Props) {
             "Settings lets you export workspace data, revoke sessions and request account deletion. Avoid including passwords or CV content in a support request.|تيح الإعدادات تصدير البيانات وإلغاء الجلسات وطلب حذف الحساب. تجنب تضمين كلمات المرور أو محتوى السيرة في طلب الدعم.",
           )}
         </p>
-        <button onClick={() => go(10)}>
+        <button onClick={() => go(10, "privacy")}>
           {t("Open account settings|فتح إعدادات الحساب")}
         </button>
       </section>
-      <section>
+      <section className="support-request">
         <h2>{t("Contact support|التواصل مع الدعم")}</h2>
         {email && (
           <p>
@@ -83,8 +83,7 @@ export function Support({ api, t, email, go }: Props) {
             wait(true);
             show("");
             try {
-              const saved = await api("support", data);
-              show(t("Request saved|تم حفظ الطلب") + " · " + saved.id);
+              await api("support", data);
               form.reset();
               await load();
             } catch {
@@ -115,7 +114,7 @@ export function Support({ api, t, email, go }: Props) {
           </label>
           <button disabled={busy}>{t("Submit request|إرسال الطلب")}</button>
         </form>
-        <p role="status">{status}</p>
+        {status && <p role="alert">{status}</p>}
         {requests.length > 0 && (
           <ul>
             {requests.map((request) => (
@@ -127,6 +126,6 @@ export function Support({ api, t, email, go }: Props) {
           </ul>
         )}
       </section>
-    </>
+    </div>
   );
 }

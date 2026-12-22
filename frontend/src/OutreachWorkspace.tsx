@@ -16,10 +16,12 @@ export function OutreachWorkspace({
   api,
   ar,
   t,
+  onActivity,
 }: {
   api: (route: string, body?: any) => Promise<any>;
   ar: boolean;
   t: (copy: string) => string;
+  onActivity?: (kind: "resume" | "approval") => void;
 }) {
   const [items, show] = useState<Item[]>([]);
   const [error, notify] = useState(false);
@@ -29,7 +31,7 @@ export function OutreachWorkspace({
       .catch(() => notify(true));
   }, [api]);
   return (
-    <section>
+    <section className="outreach-workspace">
       <h2>{t("Opportunity drafts|مسودات الفرص")}</h2>
       {error && (
         <p role="alert">
@@ -67,6 +69,7 @@ export function OutreachWorkspace({
             api={api}
             ar={ar}
             t={t}
+            onActivity={onActivity}
           />
         </details>
       ))}

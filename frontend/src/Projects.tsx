@@ -172,13 +172,7 @@ export function Projects({
       });
       show("");
       refresh();
-      notify(
-        t(
-          remove
-            ? "Project removed|تم الحذف"
-            : "Project saved. Scores will refresh within your quota.|تم الحفظ وستُحدّث النتائج ضمن الحصة.",
-        ),
-      );
+      if (remove) notify(t("Project removed|تم الحذف"));
     } catch (e: any) {
       warn(
         t(
@@ -573,7 +567,6 @@ export function Projects({
               )}
             </p>
           )}
-          {busy && <progress />}
           {error && <p role="alert">{error}</p>}
         </Modal>
       )}

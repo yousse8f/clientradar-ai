@@ -51,12 +51,12 @@ export function MasterCV({ api, t, ar }: Props) {
       notify(t("Could not load CV history.|تعذر تحميل سجل السير الذاتية.")),
     );
   }, [ar]);
-  async function run(action: () => Promise<void>, success: string) {
+  async function run(action: () => Promise<void>, success?: string) {
     pending(true);
     notify("");
     try {
       await action();
-      notify(t(success));
+      if (success) notify(t(success));
     } catch {
       notify(
         t(
@@ -84,7 +84,7 @@ export function MasterCV({ api, t, ar }: Props) {
   const missingTerms = terms.filter((term) => !evidencedTerms.includes(term));
 
   return (
-    <section>
+    <section className="master-cv-workspace">
       <h2>
         {t(
           "Master CV and confirmed claims|السيرة الذاتية الأساسية والمعلومات المؤكدة",
@@ -112,7 +112,7 @@ export function MasterCV({ api, t, ar }: Props) {
                 select(saved.id);
                 choose([]);
                 input.value = "";
-              }, "Master revision saved.|تم حفظ النسخة الأساسية.");
+              });
             }}
           />
         </label>
@@ -177,7 +177,7 @@ export function MasterCV({ api, t, ar }: Props) {
                       });
                       await refresh();
                       propose(suggestions.filter((_, i) => i !== index));
-                    }, "Claim confirmed.|تم تأكيد المعلومة.")
+                    })
                   }
                 >
                   {t("Confirm|تأكيد")} · {t(kinds[suggestion.kind])}
@@ -199,7 +199,7 @@ export function MasterCV({ api, t, ar }: Props) {
                       kind: values.get("kind"),
                     });
                     await refresh();
-                  }, "Claim confirmed.|تم تأكيد المعلومة.");
+                  });
                 }}
               >
                 <label>

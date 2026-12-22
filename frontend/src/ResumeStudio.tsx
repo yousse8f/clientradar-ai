@@ -25,9 +25,10 @@ type Props = {
   api: (route: string, body?: any) => Promise<any>;
   ar: boolean;
   t: (copy: string) => string;
+  onActivity?: (kind: "resume" | "approval") => void;
 };
 
-export function ResumeStudio({ opportunity, api, ar, t }: Props) {
+export function ResumeStudio({ opportunity, api, ar, t, onActivity }: Props) {
   const path = "resumes/" + opportunity;
   const [open, toggle] = useState(false);
   const [data, show] = useState<Studio>();
@@ -133,9 +134,7 @@ export function ResumeStudio({ opportunity, api, ar, t }: Props) {
               });
               await load();
               select(made.id);
-              message(
-                t("Resume version saved for review.|حُفظت النسخة للمراجعة."),
-              );
+              onActivity?.("resume");
             })
           }
         >
@@ -199,6 +198,7 @@ export function ResumeStudio({ opportunity, api, ar, t }: Props) {
                 onClick={() =>
                   void run(async () => {
                     await api(path, { action: "approve", id: version.id });
+                    onActivity?.("approval");
                     await load();
                     message(t("Version approved.|تم اعتماد النسخة."));
                   })

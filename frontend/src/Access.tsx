@@ -1,6 +1,6 @@
-import { Brand } from "./Studio";
+import { Brand, DelayedRadar } from "./Studio";
 import { useState, useEffect } from "react";
-import { Eye, EyeOff, ArrowRight, LoaderCircle, Sun, Moon } from "lucide-react";
+import { Eye, EyeOff, ArrowRight, Sun, Moon } from "lucide-react";
 const titles: Record<string, string> = {
   login: "Welcome back|أهلًا بعودتك",
   register: "Create your account|أنشئ حسابك",
@@ -365,7 +365,7 @@ export function Access({ api, t, lang, expired, refresh }: any) {
                 className="primary"
               >
                 {busy ? (
-                  <LoaderCircle className="spin" />
+                  <DelayedRadar label={t("Loading|جارٍ التحميل")} />
                 ) : (
                   <ArrowRight size={18} />
                 )}

@@ -188,7 +188,6 @@ export function OutreachDraft({ opportunity, api, t, ar }: Props) {
               ...current,
             });
             edit(false);
-            message(t("Draft saved.|تم حفظ المسودة."));
           });
         }}
       >

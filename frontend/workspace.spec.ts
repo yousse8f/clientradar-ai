@@ -29,11 +29,11 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
   });
   await page.goto("http://127.0.0.1:4173");
   const nav = (i: number) => page.locator('aside [data-nav="' + i + '"]');
-  await expect(page.locator("aside [data-nav]")).toHaveCount(15);
-  for (let i = 0; i < 15; i++) {
+  await expect(page.locator("aside [data-nav]")).toHaveCount(14);
+  for (const i of [0,1,2,3,4,5,6,7,8,9,11,12,13,14]) {
     const name = await nav(i).innerText();
     await nav(i).click();
-    await expect(page.locator("article h1")).toHaveText(name);
+    await expect(page.locator("article h1")).toHaveText(i === 0 ? "Your workspace" : name);
   }
   await nav(2).click();
   await expect(page.getByText(/Public procurement/)).toBeVisible();
@@ -84,9 +84,9 @@ test("V3 navigation, CV parsing, portfolio, exports and RTL • isolated API fix
   await page.setViewportSize({ width: 375, height: 720 });
   await page.locator("#language").click();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await page.getByLabel("Menu").click();
+  await page.getByRole("button", {name:"القائمة",exact:true}).click();
   await page.locator('.drawer [data-nav="0"]').click();
-  await expect(page.locator("article h1")).toHaveText("نظرة عامة");
+  await expect(page.locator("article h1")).toHaveText("مساحة عملك");
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
@@ -146,7 +146,7 @@ test("Access, onboarding, reduced motion and Arabic on mobile", async ({
   await page.locator(".primary").click();
   await page.getByLabel("Full name").fill("Example");
   await page.getByText("Save profile").click();
-  await expect(page.locator("article h1")).toHaveText("Overview");
+  await expect(page.locator("article h1")).toHaveText("Welcome back, Example");
   await page.locator("#account-menu").click();
   await page.getByLabel("Logout").click();
   await expect(page.getByText("Welcome back")).toBeVisible();
@@ -172,7 +172,7 @@ test("OAuth failure shows only the correlation reference", async ({ page }) => {
   await expect(page.locator("bdi")).toHaveText(ref);
 });
 
-test("Responsive shell in English and Arabic across six breakpoints", async ({
+test("Responsive shell in English and Arabic across seven breakpoints", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -186,7 +186,7 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
     queue: [],
     sources: [],
     preferences: {},
-    features: { discoveryLimit: 4, aiLimit: 3 },
+    features: { discoveryLimit: 4, aiLimit: 3, cv: true },
   };
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -214,7 +214,7 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
       ),
       k,
     ).toBeLessThanOrEqual(1);
-  for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+  for (const width of [360, 390, 768, 1024, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 810 });
     for (const dir of ["ltr", "rtl"]) {
       if ((await page.locator("html").getAttribute("dir")) !== dir)
@@ -225,11 +225,11 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
       await fit(label + " dropdown");
       await page.keyboard.press("Escape");
       await page.keyboard.press("Control+k");
-      await expect(page.locator("dialog")).toBeVisible();
+      await expect(page.locator("dialog[open]")).toBeVisible();
       await page.keyboard.press("Escape");
-      for (const i of [0, 1, 11, 2, 3, 4, 5, 6, 7, 12, 13, 14, 8, 9, 10]) {
+      for (const i of [0, 1, 11, 2, 3, 4, 5, 6, 7, 12, 13, 14, 8, 9, 16]) {
         if (width <= 900)
-          await page.getByLabel("Menu", { exact: true }).click();
+          await page.getByRole("button", { name: /^(Menu|القائمة)$/ }).click();
         await page
           .locator(
             (width <= 900 ? ".drawer" : "aside") + ' [data-nav="' + i + '"]',
@@ -238,6 +238,8 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
         await page.locator("article h1").waitFor();
         await fit(label + " page " + i);
       }
+      await page.locator("#account-menu").click();
+      await page.getByRole("button",{name:/^(Account settings|إعدادات الحساب)$/}).click();
       for (const btn of await page.locator(".accountLayout nav button").all()) {
         await btn.click();
         await fit(label + " settings");
@@ -245,6 +247,54 @@ test("Responsive shell in English and Arabic across six breakpoints", async ({
     }
   }
   expect(errors).toEqual([]);
+});
+
+test("Radar AI keeps consent, abort, quota feedback and session activity explicit", async ({ page }) => {
+  const summary = { tenant: true, personal: { onboarded: true, name: "Example" }, metrics: {}, system: {}, queue: [], sources: [], features: { cv: true }, preferences: {} };
+  const submitted: any[] = [];
+  let replyToSlow: (() => void) | undefined;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.slice(5);
+    if (path === "assistant") {
+      const body = route.request().postDataJSON();
+      submitted.push(body);
+      if (body.question === "Blocked by quota") return route.fulfill({status:429,json:{error:"quota"}});
+      if (body.question === "Slow request") {
+        await new Promise<void>((resolve) => { replyToSlow = resolve; });
+        return route.fulfill({json:{answer:"Late answer must not appear"}}).catch(() => {});
+      }
+      return route.fulfill({json:{answer:"Synthetic provider response for this test only",records:[]}});
+    }
+    return route.fulfill({json:path === "summary" ? summary : path === "profile" ? {} : []});
+  });
+  await page.goto("http://127.0.0.1:4173");
+  const launcher = page.getByRole("button", {name:"Open Radar AI"});
+  await launcher.click();
+  const assistant = page.getByRole("dialog",{name:"Radar AI"});
+  const question = assistant.getByRole("textbox");
+  const send = assistant.getByRole("button",{name:"Send question"});
+  await question.fill("profile");
+  await send.click();
+  await expect(assistant.locator(".response:not(.pending)")).toBeVisible();
+  expect(submitted).toHaveLength(0);
+  await assistant.getByRole("checkbox").check();
+  await question.fill("Slow request");
+  await send.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  await assistant.getByRole("button",{name:"Stop waiting for answer"}).click();
+  replyToSlow?.();
+  await expect(assistant.getByText("Response stopped on this device.")).toBeVisible();
+  await expect(assistant.getByText("Late answer must not appear")).toHaveCount(0);
+  await question.fill("Blocked by quota");
+  await send.click();
+  await expect(assistant.getByText(/AI quota is exhausted/)).toBeVisible();
+  await question.fill("Available now");
+  await send.click();
+  await expect(assistant.getByText("Synthetic provider response for this test only")).toBeVisible();
+  expect(submitted.every((entry) => entry.consent === true)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(launcher).toBeFocused();
+  await expect(page.getByText("Radar AI response received",{exact:true})).toBeVisible();
 });
 
 test("Master CV review, validated DOCX and bilingual workspace help", async ({
@@ -331,20 +381,20 @@ test("Master CV review, validated DOCX and bilingual workspace help", async ({
     for (const dir of ["ltr", "rtl"]) {
       if ((await page.locator("html").getAttribute("dir")) !== dir)
         await page.locator("#language").click();
-      await page.locator(".workspace-help").click();
+      await page.locator(".radar-launcher").click();
       await expect(page.locator("dialog[open]")).toBeVisible();
       await page
         .locator("dialog[open]")
         .getByRole("textbox")
         .fill(dir === "ltr" ? "profile" : "سيرة");
-      await page.locator("dialog[open] form button").click();
-      await expect(page.locator("dialog[open] [role=status]")).toBeVisible();
+      await page.locator('dialog[open] form button[type="submit"]').click();
+      await expect(page.locator("dialog[open] .radar-turn").last().locator(".response:not(.pending)")).toBeVisible();
       await page.screenshot({
         path: `test-results/acceptance-help-${width}-${dir}.png`,
         animations: "disabled",
       });
       await page.keyboard.press("Escape");
-      await expect(page.locator(".workspace-help")).toBeFocused();
+      await expect(page.locator(".radar-launcher")).toBeFocused();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);
@@ -355,6 +405,7 @@ test("Master CV review, validated DOCX and bilingual workspace help", async ({
 test("Regional company directory, support and approved resume workflow", async ({
   page,
 }) => {
+  const supportRequests: { id: string; kind: string; created: string }[] = [];
   const listing = {
     id: 1,
     name: "Fixture Labs",
@@ -481,16 +532,20 @@ test("Regional company directory, support and approved resume workflow", async (
           versions: version ? [version] : [],
         };
     }
-    if (path === "support" && req.method() === "POST")
-      json = { id: "support-fixture" };
+    if (path === "support") {
+      if (req.method() === "POST") supportRequests.push({id:"support-fixture",kind:"problem",created:new Date().toISOString()});
+      json = req.method() === "POST" ? supportRequests[0] : supportRequests;
+    }
     await route.fulfill({ json });
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("http://127.0.0.1:4173");
-  await expect(page.getByRole("heading",{name:"Discovery and workspace metrics"})).toBeVisible();
-  await expect(page.getByText("Provider-confirmed sends",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Recommended opportunities"})).toBeVisible();
   await page.screenshot({path:"test-results/intelligence-overview-ltr.png",animations:"disabled"});
+  await page.locator('aside [data-nav="9"]').click();
+  await page.getByText("Workspace activity", {exact:true}).click();
+  await expect(page.getByText("Provider-confirmed sends",{exact:true})).toBeVisible();
   await page.locator('aside [data-nav="11"]').click();
   await expect(page.getByRole("link", { name: "Fixture Labs" })).toBeVisible();
   await page.getByLabel("Region").selectOption("CA");
@@ -500,7 +555,7 @@ test("Regional company directory, support and approved resume workflow", async (
     animations: "disabled",
   });
   await page.locator('aside [data-nav="3"]').click();
-  await page.getByText("Resume Studio", { exact: true }).click();
+  await page.locator("article").getByText("Resume Studio", { exact: true }).click();
   await page.getByRole("checkbox", { name: claim.evidence }).check();
   await page
     .getByRole("button", { name: "Create version from selected facts" })
@@ -512,7 +567,8 @@ test("Regional company directory, support and approved resume workflow", async (
   await page.getByRole("button", { name: "Prepare outreach draft" }).click();
   await page.getByLabel("Subject", { exact: true }).fill("Fixture application");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+  await expect.poll(() => draft.subject).toBe("Fixture application");
+  await expect(page.getByText("Draft saved.", { exact: true })).toHaveCount(0);
   const opened = page.context().waitForEvent("page");
   await page.getByRole("link", { name: "Open Gmail compose" }).click();
   const compose = await opened;
@@ -527,10 +583,12 @@ test("Regional company directory, support and approved resume workflow", async (
     path: "test-results/product-resume-ltr.png",
     animations: "disabled",
   });
-  await page.locator('aside [data-nav="15"]').click();
+  await page.locator("#account-menu").click();
+  await page.getByRole("button",{name:"Account settings",exact:true}).click();
+  await page.locator(".accountLayout nav").getByRole("button",{name:"Support"}).click();
   await page.getByLabel("Description").fill("Synthetic support request");
   await page.getByRole("button", { name: "Submit request" }).click();
-  await expect(page.getByRole("status")).toHaveText(/support-fixture/);
+  await expect(page.locator(".support-request li")).toHaveText(/support-fixture/);
   await page.setViewportSize({ width: 360, height: 850 });
   await page.locator("#language").click();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
@@ -542,8 +600,52 @@ test("Regional company directory, support and approved resume workflow", async (
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
   await page.emulateMedia({reducedMotion:"reduce",colorScheme:"dark"});
-  await page.getByRole("button",{name:"Menu",exact:true}).click();
+  await page.getByRole("button",{name:"القائمة",exact:true}).click();
   await page.locator('.drawer [data-nav="0"]').click();
-  await expect(page.getByRole("heading",{name:"مؤشرات الاكتشاف ومساحة العمل"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"الفرص الموصى بها"})).toBeVisible();
   await page.screenshot({path:"test-results/intelligence-overview-rtl.png",animations:"disabled"});
+});
+test("Settings via account menu, silent saves, delayed radar and visible failures", async ({ page }) => {
+  const preferences = { theme: "light", reduce: false };
+  let pending: (() => void) | undefined;
+  let fail = false;
+  let summaryReads = 0;
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/account/preferences") {
+      await new Promise<void>(resolve => { pending = resolve; });
+      if (fail) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      Object.assign(preferences, route.request().postDataJSON());
+    }
+    if (path === "/api/summary") {
+      summaryReads++;
+      return route.fulfill({ json: { personal: { name: "Fixture", onboarded: true }, preferences, metrics: {}, system: {}, sources: [], queue: [], features: {}, email: "fixture@example.invalid" } });
+    }
+    return route.fulfill({ json: path === "/api/profile" ? {work:[],versions:[]} : path === "/api/account" ? {sessions:[],activity:[]} : [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await expect(page.locator("aside nav")).toBeVisible();
+  await expect(page.locator("aside footer, aside [data-nav='10']")).toHaveCount(0);
+  await page.locator("#account-menu").click();
+  await page.locator(".fly").getByRole("button",{name:"Appearance",exact:true}).click();
+  const theme = page.locator(".accountBody select").first();
+  await theme.selectOption("dark");
+  await expect.poll(()=>!!pending).toBe(true);
+  await expect(page.locator(".operation-radar")).toHaveCount(0);
+  await expect(page.locator(".operation-radar")).toBeVisible();
+  await page.screenshot({path:"test-results/settings-delayed-radar.png"});
+  pending!();
+  await expect(page.locator(".operation-radar,.toast")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.locator("#account-menu").click();
+  await page.locator(".fly").getByRole("button",{name:"Appearance",exact:true}).click();
+  fail = true; pending = undefined;
+  await theme.selectOption("light");
+  await expect(page.locator(".operation-radar")).toBeVisible();
+  pending!();
+  await expect(page.locator(".operation-radar")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("503");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  expect(summaryReads).toBeGreaterThan(1);
 });

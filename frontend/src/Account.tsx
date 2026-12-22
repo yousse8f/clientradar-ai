@@ -1,3 +1,4 @@
+import { Support } from "./Support";
 import { useState, useEffect } from "react";
 import {
   User,
@@ -11,6 +12,7 @@ import {
   Download,
   Monitor,
   Trash2,
+  LifeBuoy,
 } from "lucide-react";
 import { Modal, Avatar } from "./Studio";
 import { resize } from "./Projects";
@@ -23,6 +25,7 @@ const sections = [
   ["discovery", "AI & discovery|الذكاء والاكتشاف", Radio],
   ["privacy", "Privacy & data|الخصوصية والبيانات", Lock],
   ["usage", "Plan & usage|الخطة والاستهلاك", ChartColumn],
+  ["support", "Support|\u0627\u0644\u062f\u0639\u0645", LifeBuoy],
 ] as const;
 const profileFields = {
   fullName: "Full name|الاسم الكامل",
@@ -99,7 +102,6 @@ export function Account({
       location.reload();
       return;
     }
-    notify(t("Changes saved|تم الحفظ"));
     await load();
     refresh();
   }
@@ -258,7 +260,7 @@ export function Account({
             sections.find((v) => v[0] === section)?.[1] || "Settings|الإعدادات",
           )}
         </h2>
-        {busy && <progress />}
+        {section === "support" && <Support api={api} t={t} email={d.supportEmail} go={go} />}
         {error && <p role="alert">{error}</p>}
         {section === "profile" && profile && (
           <>
@@ -384,23 +386,6 @@ export function Account({
                 ],
                 "comfortable",
               )}
-            </div>
-            <h3>{t("Accent color|لون التمييز")}</h3>
-            <div className="row swatches">
-              {[
-                ["blue", "Ocean|أزرق"],
-                ["teal", "Lagoon|أخضر"],
-                ["violet", "Iris|بنفسجي"],
-              ].map(([k, v]) => (
-                <button
-                  key={k}
-                  aria-pressed={(p.accent || "blue") === k}
-                  onClick={() => prefs({ accent: k })}
-                >
-                  <i className={k} />
-                  {t(v)}
-                </button>
-              ))}
             </div>
             {toggle("reduce", "Reduce motion|تقليل الحركة", false)}
             {toggle(
